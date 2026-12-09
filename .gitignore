@@ -1,0 +1,32 @@
+# ── 密钥与本地配置 ──
+.env
+.env.*
+!.env.example
+
+# ── Python ──
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+
+# ── 工具缓存 ──
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# ── 运行时产物：workspace 只保留骨架文件 ──
+workspace/*
+!workspace/.gitkeep
+!workspace/README.md
+
+# ── 沙盒与部署临时产物 ──
+deploy/**/data/
+*.log
+
+# ── 编辑器 ──
+.idea/
+.vscode/
+.DS_Store

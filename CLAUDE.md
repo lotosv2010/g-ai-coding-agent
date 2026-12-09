@@ -1,0 +1,28 @@
+# g-ai-coding-agent 仓库规则
+
+## 分层依赖（严格单向，禁止反向 import）
+
+```
+config ← llm / runtime ← tools / toolkits / mcps ← agents ← cli
+```
+
+`servers` 是独立进程，Agent 侧只能通过 `mcps` 访问，不得 import 服务端实现。
+
+## 命名
+
+- 一个服务一个模块：`servers/<name>.py` + `mcps/<name>.py`
+- 工具函数用 `@tool` 装饰，入参用 Pydantic 模型
+- 子 Agent 定义放 `.claude/agents/<role>.md`
+- 规格文档放 `specs/<编号>-<主题>.md`，先写规格再写码
+
+## 禁止
+
+- 不得在 Agent 代码里直接 subprocess 调 `wsl.exe`，统一走 `runtime/wsl.py`
+- 不得使用 `PythonREPLTool`（无沙盒的逃逸口），执行统一走 sandbox execute
+- 不得把 `.env` 内容写进代码或文档
+- 不得让 Agent 写入 `workspace/` 以外的本地路径
+
+## 提交
+
+- 格式：`类型(范围): 描述`，如 `feat(llm): 新增 provider 注册表`
+- 类型：feat / fix / refactor / docs / test / chore

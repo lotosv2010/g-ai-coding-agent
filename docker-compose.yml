@@ -1,0 +1,9 @@
+# 沙盒基础设施编排占位。
+# 本轮不启用任何服务；后续按 specs/002-sandbox-wsl2.md 分阶段填入。
+#
+# 规划中的服务：
+#   nginx   —— 反向代理 + 静态资源
+#   mysql   —— 业务数据库（init 脚本见 deploy/mysql/init/）
+#   openfaas —— FaaS 网关（部署阶段启用）
+
+services: {}
