@@ -25,6 +25,12 @@ workspace/*
 # ── 沙盒与部署临时产物 ──
 deploy/**/data/
 *.log
+.lima/
+*.qcow2
+
+# ── 本地私密配置 ──
+.claude/settings.local.json
+CLAUDE.local.md
 
 # ── 编辑器 ──
 .idea/

@@ -2,6 +2,8 @@
 
 AI 编程智能体：本地编码 + 沙盒运行 + 持续部署。
 
+项目要求见 [`docs/requirements.md`](docs/requirements.md)，架构见 [`docs/architecture.md`](docs/architecture.md)，进度见 [`docs/roadmap.md`](docs/roadmap.md)。
+
 ## 三个阶段
 
 | 阶段 | 目标 | 载体 |
@@ -16,18 +18,23 @@ AI 编程智能体：本地编码 + 沙盒运行 + 持续部署。
 src/g_ai_coding_agent/
 ├── config/        配置与 provider 注册表
 ├── llm/           模型接入（keystone / anthropic / openai / deepseek）
-├── runtime/       沙盒运行时（WSL2 命令封装）
+├── runtime/       沙盒运行时（Lima 命令封装）
 ├── tools/         单体工具函数
 ├── toolkits/      deepagents 的 toolkit 扩展
 ├── mcps/          MCP 客户端（Agent 侧）
 ├── servers/       MCP 服务端（独立进程）
 ├── agents/        智能体装配（create_deep_agent）
+├── observability/ 日志、追踪与指标
 └── cli/           命令行入口
 ```
 
 其余目录：
 
-- `.claude/`、`AGENTS.md`、`prompts/`、`specs/`：vibe coding 协作资产
+- `.claude/`：Claude Code 协作资产（子 Agent、命令、技能）
+- `docs/`：项目要求、架构、路线图、ADR、已知坑
+- `prompts/`：提示词资产
+- `specs/`：规格文档，先写规格再写码
+- `tests/`：测试
 - `deploy/`：nginx / openfaas / mysql 部署资产
 - `scripts/`：环境初始化脚本
 - `workspace/`：运行时唯一可写目录（不入库）

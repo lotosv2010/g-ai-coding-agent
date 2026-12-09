@@ -17,10 +17,14 @@ config ← llm / runtime ← tools / toolkits / mcps ← agents ← cli
 
 ## 禁止
 
-- 不得在 Agent 代码里直接 subprocess 调 `wsl.exe`，统一走 `runtime/wsl.py`
+- 不得在 Agent 代码里直接 subprocess 调 `limactl`，统一走 `runtime/lima.py`
 - 不得使用 `PythonREPLTool`（无沙盒的逃逸口），执行统一走 sandbox execute
 - 不得把 `.env` 内容写进代码或文档
 - 不得让 Agent 写入 `workspace/` 以外的本地路径
+
+## 已知坑
+
+编码中踩过的非显而易见问题见 `docs/pitfalls.md`。
 
 ## 提交
 

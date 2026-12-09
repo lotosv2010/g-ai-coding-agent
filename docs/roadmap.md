@@ -2,11 +2,13 @@
 
 | 阶段 | 主题 | 交付物 | 状态 |
 | --- | --- | --- | --- |
-| P0 | 骨架 | 目录树、工程底座、vibe coding 资产 | 本轮 |
+| P0 | 骨架 | 目录树、工程底座、vibe coding 资产 | 已完成 |
 | P1 | 模型接入 | `config` + `llm` 四 provider 注册表 | 待开始 |
 | P2 | 智能体核心 | `create_deep_agent` 装配、文件工具、权限 | 待开始 |
 | P3 | CLI | REPL、`--trace`、会话记忆 | 待开始 |
-| P4 | 沙盒运行时 | WSL2 发行版、`runtime/wsl.py`、`BaseSandbox` 实现 | 待开始 |
+| P4 | 沙盒运行时 | Lima VM 实例、`runtime/lima.py`、`BaseSandbox` 实现 | 待开始 |
 | P5 | VM MCP | `servers/vm.py` + `mcps/vm.py` | 待开始 |
 | P6 | 部署链路 | MySQL / FaaS MCP、`deploy/` 资产 | 待开始 |
 | P7 | RAG 与打磨 | 知识库工具、可观测性、文档 | 待开始 |
+
+项目要求见 `docs/requirements.md`。

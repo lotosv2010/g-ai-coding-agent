@@ -12,7 +12,7 @@ skills/<skill-name>/
 
 规划中的技能：
 
-- `sandbox-exec`：如何在 WSL2 沙盒里安全执行命令并回收结果
+- `sandbox-exec`：如何在 Lima 沙盒里安全执行命令并回收结果
 - `mcp-authoring`：写一个自研 MCP 服务的标准流程
 - `agent-assembly`：用 `create_deep_agent` 装配智能体的固定套路
 

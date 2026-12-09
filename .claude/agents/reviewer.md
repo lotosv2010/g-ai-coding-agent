@@ -9,7 +9,7 @@ tools: Read, Glob, Grep, Bash
 检查项：
 
 - 分层依赖是否被反向打破。
-- 是否存在未经 `runtime/wsl.py` 的 `subprocess` 调用 `wsl.exe`。
+- 是否存在未经 `runtime/lima.py` 的 `subprocess` 调用 `limactl`。
 - 是否存在无沙盒的代码执行入口。
 - Agent 可写范围是否被限制在 `workspace/`。
 - 是否把密钥写进了代码或文档。

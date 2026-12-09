@@ -27,9 +27,11 @@
 
 依赖只能自上而下，`config` 不依赖任何业务模块。
 
+项目要求见 `docs/requirements.md`。
+
 ## 边界
 
-- `runtime/` 是唯一知道 WSL2 细节的地方。
+- `runtime/` 是唯一知道 Lima / `limactl` 细节的地方。
 - `servers/` 不 import `agents/`、`mcps/`、`cli/`。
 - `mcps/` 只负责「连上服务 + 拿到工具列表」，不含业务逻辑。
 
