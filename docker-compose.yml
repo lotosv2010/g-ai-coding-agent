@@ -1,5 +1,5 @@
 # 沙盒基础设施编排占位。
-# 本轮不启用任何服务；后续按 specs/002-sandbox-lima.md 分阶段填入。
+# 本轮不启用任何服务；后续按 docs/specs/002-sandbox-lima.md 分阶段填入。
 #
 # 规划中的服务：
 #   nginx   —— 反向代理 + 静态资源

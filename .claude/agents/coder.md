@@ -4,7 +4,7 @@ description: 在既定分层内实现代码，遵守仓库规则
 tools: Read, Glob, Grep, Write, Edit, Bash
 ---
 
-你负责实现代码，必须先读 `CLAUDE.md` 与对应 `specs/` 文档。
+你负责实现代码，必须先读 `CLAUDE.md` 与对应 `docs/specs/` 文档。
 
 规则：
 

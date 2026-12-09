@@ -3,4 +3,4 @@
 # 用法：在沙盒内 bash scripts/bootstrap.sh
 set -euo pipefail
 
-echo "TODO: 见 specs/002-sandbox-lima.md"
+echo "TODO: 见 docs/specs/002-sandbox-lima.md"

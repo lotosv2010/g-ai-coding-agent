@@ -2,7 +2,7 @@
 
 ## 目标
 
-用 Lima-VM 提供隔离的 Linux 执行环境，让智能体能在其中安装依赖、运行代码、起容器，并把结果回传。决策见 `docs/decisions/0002-lima-vm-as-sandbox.md`。
+用 Lima-VM 提供隔离的 Linux 执行环境，让智能体能在其中安装依赖、运行代码、起容器，并把结果回传。决策见 `docs/decisions/0002-lima-vm-as-sandbox.md`（待补写）。
 
 ## 实例生命周期
 

@@ -6,6 +6,6 @@ description: 按分层生成空目录
 
 - `__init__.py`
 - `tests/test_<模块名>.py`（空壳，含一个 `test_placeholder`）
-- `specs/<编号>-<模块名>.md`（标题 + `## 待补充`）
+- `docs/specs/<编号>-<模块名>.md`（标题 + `## 待补充`）
 
 生成前先确认该模块在分层图里的位置，不要新建反向依赖。

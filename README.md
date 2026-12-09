@@ -32,8 +32,8 @@ src/g_ai_coding_agent/
 
 - `.claude/`：Claude Code 协作资产（子 Agent、命令、技能）
 - `docs/`：项目要求、架构、路线图、ADR、已知坑
-- `prompts/`：提示词资产
-- `specs/`：规格文档，先写规格再写码
+- `docs/specs/`：规格文档，先写规格再写码
+- `prompts/`：提示词资产（打包进包的资源，不属 `docs/`）
 - `tests/`：测试
 - `deploy/`：nginx / openfaas / mysql 部署资产
 - `scripts/`：环境初始化脚本

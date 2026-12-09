@@ -13,7 +13,7 @@ config ← llm / runtime ← tools / toolkits / mcps ← agents ← cli
 - 一个服务一个模块：`servers/<name>.py` + `mcps/<name>.py`
 - 工具函数用 `@tool` 装饰，入参用 Pydantic 模型
 - 子 Agent 定义放 `.claude/agents/<role>.md`
-- 规格文档放 `specs/<编号>-<主题>.md`，先写规格再写码
+- 规格文档放 `docs/specs/<编号>-<主题>.md`，先写规格再写码
 
 ## 禁止
 

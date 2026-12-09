@@ -2,4 +2,4 @@
 # 用法：pwsh -File scripts/setup-sandbox.ps1
 $ErrorActionPreference = 'Stop'
 
-Write-Host 'TODO: 见 specs/002-sandbox-lima.md'
+Write-Host 'TODO: 见 docs/specs/002-sandbox-lima.md'
