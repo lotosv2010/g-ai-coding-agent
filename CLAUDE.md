@@ -15,6 +15,12 @@ config ← llm / runtime ← tools / toolkits / mcps ← agents ← cli
 - 子 Agent 定义放 `.claude/agents/<role>.md`
 - 规格文档放 `docs/specs/<编号>-<主题>.md`，先写规格再写码
 
+## 实现约定
+
+- 实现需求时不在 `tests/` 下新增测试文件。
+- 优先选择最简洁的实现方案，能复用框架能力就不自己造。
+- 尽量使用 deep agents / LangChain / LangGraph 已有的方法、工具和组件。
+
 ## 禁止
 
 - 不得在 Agent 代码里直接 subprocess 调 `limactl`，统一走 `runtime/lima.py`

@@ -6,7 +6,7 @@
 
 ```bash
 uv sync                                  # 安装依赖
-uv run gai --help                        # CLI 入口
+uv run gaca --help                        # CLI 入口
 uv run pytest -q                         # 测试
 uv run ruff check src tests              # 静态检查
 pwsh -File scripts/setup-sandbox.ps1     # 初始化 Lima 沙盒（后续阶段）
@@ -33,3 +33,9 @@ pwsh -File scripts/setup-sandbox.ps1     # 初始化 Lima 沙盒（后续阶段�
 ## 编码
 
 - 全仓库 UTF-8，无 BOM。
+- Rich 在旧版 Windows 控制台按 GBK 编码输出，提示符/装饰字符只用 ASCII（如 `>`），否则 `UnicodeEncodeError`。
+- 向导的 API Key 走 `getpass`：管道或重定向输入时在 Windows 会阻塞，需在真实终端运行。
+
+## 配置
+
+- Windows 上 `os.chmod(0o600)` 只影响只读位，配置文件权限保护实际只在 POSIX 生效。

@@ -11,4 +11,3 @@ description: 生成一对 MCP 服务端与客户端模块
 
 - 服务端只暴露工具，不 import `agents/`。
 - 客户端连接参数从 `config` 读取，不硬编码端口。
-- 在 `.env.example` 里补对应端口变量。

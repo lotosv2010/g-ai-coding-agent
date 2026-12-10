@@ -585,7 +585,6 @@ dependencies = [
     { name = "langchain-openai" },
     { name = "langgraph" },
     { name = "pydantic-settings" },
-    { name = "python-dotenv" },
     { name = "rich" },
     { name = "typer" },
 ]
@@ -607,7 +606,6 @@ requires-dist = [
     { name = "langchain-openai", specifier = ">=1.8.8,<2" },
     { name = "langgraph", specifier = ">=1.2.25,<2" },
     { name = "pydantic-settings", specifier = ">=2.16,<3" },
-    { name = "python-dotenv", specifier = ">=1.1,<2" },
     { name = "rich", specifier = ">=13.9,<15" },
     { name = "typer", specifier = ">=0.15,<1" },
 ]

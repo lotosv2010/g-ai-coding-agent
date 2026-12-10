@@ -30,11 +30,11 @@
 | Qwen MAX | 复杂任务、长上下文 |
 | DeepSeek R1 | 深度推理 |
 
-仓库通过统一的 provider 注册表接入模型，保留 `keystone` / `anthropic` / `openai` / `deepseek` 四个 provider。Qwen 系列经 `keystone` 网关接入，不单独新增 provider。
+仓库通过统一的 provider 注册表接入模型，当前保留 `anthropic` / `openai` / `deepseek` 三个 provider。
 
 ### 组成
 
-- **Prompts**：角色、工具使用规范、输出格式约束，资产放根目录 `prompts/`。
+- **Prompts**：角色、工具使用规范、输出格式约束。
 - **Memory**：多轮会话历史，落 SQLite（`GAI_SESSION_DB`）。
 - **Tools**：单一职责的工具函数，用 `@tool` 装饰，入参用 Pydantic 模型。
 

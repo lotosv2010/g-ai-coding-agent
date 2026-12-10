@@ -17,14 +17,13 @@ AI 编程智能体：本地编码 + 沙盒运行 + 持续部署。
 ```
 src/g_ai_coding_agent/
 ├── config/        配置与 provider 注册表
-├── llm/           模型接入（keystone / anthropic / openai / deepseek）
+├── llm/           模型接入（anthropic / openai / deepseek）
 ├── runtime/       沙盒运行时（Lima 命令封装）
 ├── tools/         单体工具函数
 ├── toolkits/      deepagents 的 toolkit 扩展
 ├── mcps/          MCP 客户端（Agent 侧）
 ├── servers/       MCP 服务端（独立进程）
 ├── agents/        智能体装配（create_deep_agent）
-├── observability/ 日志、追踪与指标
 └── cli/           命令行入口
 ```
 
@@ -33,7 +32,6 @@ src/g_ai_coding_agent/
 - `.claude/`：Claude Code 协作资产（子 Agent、命令、技能）
 - `docs/`：项目要求、架构、路线图、ADR、已知坑
 - `docs/specs/`：规格文档，先写规格再写码
-- `prompts/`：提示词资产（打包进包的资源，不属 `docs/`）
 - `tests/`：测试
 - `deploy/`：nginx / openfaas / mysql 部署资产
 - `scripts/`：环境初始化脚本
@@ -43,8 +41,13 @@ src/g_ai_coding_agent/
 
 ```bash
 uv sync
-uv run gai --help
+uv run gaca --help
 uv run pytest -q
 ```
 
-配置模板见 `.env.example`，复制为 `.env` 后填写；不要提交 `.env`。
+配置走首次向导：
+
+- 首次运行 `uv run gaca` 会进入配置向导：模型源从预设（`deepseek` / `openai` / `anthropic`）中选择，不在预设内选「其他」手动输入；模型同样按源给出预设并可手动输入。结果写入 `~/.gaca/config.json`（权限 `0600`）。
+- 环境变量 `GAI_*` 优先级最高，供 CI 或临时覆盖；项目级 `.gaca/config.json` 覆盖用户级 `~/.gaca/config.json`。
+
+进入会话后：直接输入问题多轮对话，`/model` 查看并切换模型，`/help` 查看命令，`/exit` 退出。不要提交 `~/.gaca/config.json`（含明文 API Key）。

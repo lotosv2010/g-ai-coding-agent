@@ -1,7 +1,8 @@
 # ── 密钥与本地配置 ──
 .env
 .env.*
-!.env.example
+# 项目级 gaca 配置可能含明文 API Key，不入库
+.gaca/
 
 # ── Python ──
 __pycache__/
