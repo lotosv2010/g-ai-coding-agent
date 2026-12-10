@@ -1,99 +1,396 @@
-"""交互式 REPL：多轮对话、流式输出与斜杠命令。"""
+"""交互式 REPL：多轮对话、流式输出与斜杠命令。
+
+会话历史完全由 LangGraph checkpointer 承担（`thread_id` 为会话键），
+本模块只负责：续接/切换会话、流式渲染、失败后分叉回退。
+规格见 `docs/specs/006-session-memory.md`。
+"""
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import AsyncIterator
+from typing import Any, cast
 
-from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langchain_core.messages import AIMessageChunk, HumanMessage
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.base import BaseCheckpointSaver
 
-from g_ai_coding_agent.llm import (
-    ProviderConfigError,
-    available_models,
-    build_chat_model,
-    resolve_model,
+from g_ai_coding_agent.agents import (
+    AgentBuildError,
+    AgentBundle,
+    SessionMeta,
+    SessionStore,
+    build_agent,
+    new_thread_id,
+    open_checkpointer,
+    resolve_db_path,
 )
+from g_ai_coding_agent.config import get_settings
+from g_ai_coding_agent.llm import ProviderConfigError, available_models
 
 from .commands import HELP_TEXT, parse_command
-from .render import console, print_banner, print_error, print_info, print_models
+from .render import (
+    console,
+    format_local_time,
+    print_banner,
+    print_error,
+    print_incomplete_turn,
+    print_info,
+    print_models,
+    print_session_banner,
+    print_session_persist_hint,
+    print_tool_error,
+    print_tool_start,
+)
+from .select import Choice, select
+from .trace import TraceRenderer, print_user_input
+
+#: `pending_redo` 的特殊值：本轮之前没有任何检查点（首轮就失败），回退方式是删掉整个 thread。
+_REDO_EMPTY = "empty"
+
+#: 工具入参里最像「操作对象」的字段，用作提示行右侧的补充说明。
+_TOOL_DETAIL_KEYS = ("file_path", "path", "pattern", "command", "query", "url")
 
 
-async def run_repl(model_name: str | None = None) -> None:
-    """进入交互循环；`model_name` 可为别名、`provider:model` 或 None。"""
-    try:
-        model = build_chat_model(model_name)
-        label = _model_label(model_name)
-    except ProviderConfigError as exc:
-        print_error(str(exc))
-        print_info("运行 `gaca init` 重新配置后重试。")
-        return
+async def run_repl(
+    model_name: str | None = None,
+    *,
+    start_new: bool = False,
+    trace: bool = False,
+) -> None:
+    """进入交互循环；`model_name` 可为别名、`provider:model` 或 None。
 
-    print_banner(label)
-    # MVP 会话历史只放内存，退出即丢失；持久化留待后续阶段。
-    history: list[BaseMessage] = []
-    current_name = model_name
+    `trace` 为真时逐步打印模型推理、工具调用与结果（见 `cli/trace.py`）。
+    """
+    settings = get_settings()
+    db_path = resolve_db_path(settings.session_db)
 
-    while True:
+    # 全 REPL 只开一个 saver：/model 重建 agent 时复用同一连接。
+    async with open_checkpointer(db_path) as ckpt, SessionStore.open(db_path) as store:
         try:
-            # 提示符只用 ASCII：Windows 旧版控制台按 GBK 编码，特殊符号会报错。
-            line = console.input("[bold cyan]> [/]").strip()
-        except (EOFError, KeyboardInterrupt):
-            console.print()
-            break
-        if not line:
-            continue
-
-        if line.startswith("/"):
-            command = parse_command(line)
-            if command.kind == "exit":
-                break
-            if command.kind == "help":
-                console.print(HELP_TEXT)
-                continue
-            if command.kind == "model":
-                if not command.argument:
-                    print_models(available_models(), current_name or label)
-                    continue
-                try:
-                    model = build_chat_model(command.argument)
-                except ProviderConfigError as exc:
-                    print_error(str(exc))
-                    continue
-                current_name = command.argument
-                label = _model_label(current_name)
-                print_info(f"已切换模型：{label}")
-                continue
-            print_error(f"未知命令：{command.raw}（输入 /help 查看可用命令）")
-            continue
-
-        history.append(HumanMessage(content=line))
-        try:
-            reply = await _stream_reply(model, history)
+            bundle = build_agent(model_name, checkpointer=ckpt.saver, settings=settings)
         except ProviderConfigError as exc:
-            history.pop()
             print_error(str(exc))
-            continue
-        except Exception as exc:  # noqa: BLE001 - 网络或供应商错误不该终止整个会话
-            history.pop()
-            print_error(f"请求失败：{exc}")
-            continue
-        history.append(AIMessage(content=reply))
+            print_info("运行 `gaca init` 重新配置后重试。")
+            return
+        except AgentBuildError as exc:
+            print_error(str(exc))
+            return
 
-    console.print("[dim]再见。[/]")
+        if not ckpt.persistent:
+            print_session_persist_hint(ckpt.detail)
+
+        session = _Session(bundle=bundle, store=store, saver=ckpt.saver, trace=trace)
+        await session.start(model_name, start_new=start_new)
+        await session.loop()
 
 
-async def _stream_reply(model: BaseChatModel, messages: list[BaseMessage]) -> str:
-    """逐块打印回复并返回完整文本；失败时由调用方回滚本轮输入。"""
-    chunks: list[str] = []
-    console.print()
-    async for chunk in model.astream(messages):
+class _Printer:
+    """把模型 token 分块打印到终端，并按消息 id 在多个回复段之间补换行。"""
+
+    def __init__(self) -> None:
+        self._run_id: str | None = None
+        self.printed = False
+        #: 当前行是否还有未收尾的模型输出；trace 行前需要先换行。
+        self._open_line = False
+
+    def feed(self, chunk: Any, meta: dict[str, Any]) -> None:
+        if not _is_main_model_chunk(chunk, meta):
+            return
         text = _chunk_text(chunk)
-        if text:
-            # soft_wrap：交给终端自然换行，避免逐块打印时在块边界断行。
-            console.print(text, end="", markup=False, highlight=False, soft_wrap=True)
-            chunks.append(text)
-    console.print("\n")
-    return "".join(chunks)
+        if not text:
+            return
+        # 同一轮里「说一句 → 调工具 → 再说」是不同 id，段间需要换行。
+        if self._run_id is not None and chunk.id != self._run_id:
+            self.ensure_newline()
+        self._run_id = chunk.id
+        # soft_wrap：交给终端自然换行，避免逐块打印时在块边界断行。
+        # markup=False：模型输出常含 `[`，不能让 rich 当成标记。
+        console.print(text, end="", markup=False, highlight=False, soft_wrap=True)
+        self.printed = True
+        self._open_line = True
+
+    def ensure_newline(self) -> None:
+        """模型输出停在半行时补一个换行，让后续 trace 行从行首开始。"""
+        if self._open_line:
+            console.print()
+            self._open_line = False
+
+
+class _Session:
+    """一次 REPL 生命周期内的可变状态。"""
+
+    def __init__(
+        self,
+        *,
+        bundle: AgentBundle,
+        store: SessionStore,
+        saver: BaseCheckpointSaver,
+        trace: bool = False,
+    ) -> None:
+        self.bundle = bundle
+        self.store = store
+        self.saver = saver
+        self.trace = trace
+        self.thread_id = ""
+        self.model_name: str | None = None
+        # 上一轮失败时的回退锚点：checkpoint_id 或 "empty"；None 表示无需回退。
+        self.pending_redo: str | None = None
+
+    # ---------- 启动与切换 ----------
+
+    async def start(self, model_name: str | None, *, start_new: bool) -> None:
+        self.model_name = model_name
+        thread_id = None if start_new else await self._resume_thread()
+        if thread_id is None:
+            await self.new_session()
+            return
+        meta = await self.store.get(thread_id)
+        if meta is None:
+            await self._activate(thread_id)
+            return
+        await self._activate(thread_id, meta=meta)
+
+    async def _resume_thread(self) -> str | None:
+        """找最近一次会话；元数据在但 checkpoint 被清掉时按新会话处理。"""
+        meta = await self.store.latest()
+        if meta is None:
+            return None
+        config: RunnableConfig = {"configurable": {"thread_id": meta.thread_id}}
+        if await self.saver.aget_tuple(config) is None:
+            return None
+        return meta.thread_id
+
+    async def new_session(self) -> None:
+        self.thread_id = new_thread_id()
+        self.pending_redo = None
+        await self.store.touch(self.thread_id, model=self.bundle.label)
+        print_banner(self.bundle.label, session=self.thread_id[:8])
+
+    async def switch_session(self) -> None:
+        metas = await self.store.list()
+        if not metas:
+            print_info("还没有历史会话。")
+            return
+        choices = [
+            Choice(
+                label=meta.preview or "（空会话）",
+                description=(
+                    f"{format_local_time(meta.updated_at)} · {meta.model or '未知模型'}"
+                    f" · {meta.thread_id[:8]}"
+                ),
+            )
+            for meta in metas
+        ]
+        default = next((i for i, meta in enumerate(metas) if meta.thread_id == self.thread_id), 0)
+        index = select("切换会话", choices, default=default)
+        if index is None:
+            return
+        await self._activate(metas[index].thread_id, meta=metas[index])
+
+    async def _activate(self, thread_id: str, *, meta: SessionMeta | None = None) -> None:
+        self.thread_id = thread_id
+        self.pending_redo = None
+        state = await self.bundle.agent.aget_state(self._thread_config())
+        if state.next:
+            print_incomplete_turn()
+            await self._resume_pending()
+            state = await self.bundle.agent.aget_state(self._thread_config())
+
+        if meta is None:
+            meta = await self.store.get(thread_id)
+        count = len(state.values.get("messages", []))
+        print_banner(self.bundle.label, session=thread_id[:8])
+        if meta is not None:
+            print_session_banner(
+                meta.preview,
+                updated_at=meta.updated_at,
+                model=meta.model or self.bundle.label,
+                count=count,
+            )
+
+    async def switch_model(self, name: str | None) -> None:
+        if not name:
+            print_models(available_models(), self.model_name or self.bundle.label)
+            return
+        try:
+            bundle = build_agent(name, checkpointer=self.saver)
+        except (ProviderConfigError, AgentBuildError) as exc:
+            print_error(str(exc))
+            return
+        self.bundle = bundle
+        self.model_name = name
+        await self.store.touch(self.thread_id, model=bundle.label)
+        print_info(f"已切换模型：{bundle.label}（当前会话历史保留）")
+
+    # ---------- 主循环 ----------
+
+    async def loop(self) -> None:
+        while True:
+            try:
+                # 提示符只用 ASCII：Windows 旧版控制台按 GBK 编码，特殊符号会报错。
+                line = console.input("[bold cyan]> [/]").strip()
+            except (EOFError, KeyboardInterrupt):
+                console.print()
+                break
+            if not line:
+                continue
+            if line.startswith("/"):
+                if not await self._run_command(line):
+                    break
+                continue
+            await self.ask(line)
+
+        console.print("[dim]再见。[/]")
+
+    async def _run_command(self, line: str) -> bool:
+        """返回 False 表示退出 REPL。"""
+        command = parse_command(line)
+        if command.kind == "exit":
+            return False
+        if command.kind == "help":
+            console.print(HELP_TEXT)
+            return True
+        if command.kind == "new":
+            await self.new_session()
+            return True
+        if command.kind == "sessions":
+            await self.switch_session()
+            return True
+        if command.kind == "model":
+            await self.switch_model(command.argument)
+            return True
+        print_error(f"未知命令：{command.raw}（输入 /help 查看可用命令）")
+        return True
+
+    # ---------- 单轮对话 ----------
+
+    async def ask(self, line: str) -> None:
+        pre_turn_id = await self._pre_turn_id()
+        if self.pending_redo == _REDO_EMPTY:
+            # 首轮就失败：没有可回退的检查点，直接删掉这个 thread 重来。
+            await self.saver.adelete_thread(self.thread_id)
+            self.pending_redo = None
+        config = self._thread_config()
+        await self.store.touch(self.thread_id, model=self.bundle.label, preview=line)
+
+        console.print()
+        if self.trace:
+            print_user_input(line)
+        try:
+            await self._consume({"messages": [HumanMessage(content=line)]}, config)
+        except ProviderConfigError as exc:
+            self._fail(str(exc), pre_turn_id)
+        except KeyboardInterrupt:
+            self._fail("已中断本轮生成；下一轮从本轮之前继续。", pre_turn_id)
+        except Exception as exc:  # noqa: BLE001 - 网络或供应商错误不该终止整个会话
+            self._fail(f"请求失败：{exc}", pre_turn_id)
+        else:
+            console.print("\n")
+            self.pending_redo = None
+            await self.store.touch(self.thread_id, model=self.bundle.label)
+
+    def _fail(self, message: str, pre_turn_id: str | None) -> None:
+        console.print()
+        print_error(message)
+        # 回退语义：下一条输入从本轮开始前分叉，本轮消息不进入后续上下文。
+        self.pending_redo = pre_turn_id or _REDO_EMPTY
+
+    async def _resume_pending(self) -> None:
+        """上次进程被强制中断：不注入新输入，先把挂起的节点跑完。
+
+        不能直接分叉到 `parent_config`：若中断发生在「模型已产出工具调用、工具尚未执行」，
+        回退会让历史里留下没有结果的工具调用，下一次请求直接 400。
+        """
+        config = self._thread_config()
+        state = await self.bundle.agent.aget_state(config)
+        parent_id = _config_checkpoint_id(getattr(state, "parent_config", None))
+
+        console.print()
+        try:
+            await self._consume(None, config)
+        except Exception as exc:  # noqa: BLE001
+            console.print()
+            print_error(f"未能续接上次未完成的一轮：{exc}")
+            # 续接失败才回退到本轮之前；本轮完全没有检查点时只能弃用这个 thread。
+            self.pending_redo = parent_id or _REDO_EMPTY
+            return
+        console.print("\n")
+        self.pending_redo = None
+
+    async def _consume(self, agent_input: Any, config: RunnableConfig) -> None:
+        # trace 模式下由 TraceRenderer 统一输出（含最终回答），不再走逐 token 打印。
+        trace = TraceRenderer() if self.trace else None
+        printer = None if trace is not None else _Printer()
+        tool_names: dict[str, str] = {}
+        # 多模式时每项是 (mode, payload)；模型的类型存根没覆盖这个重载，显式标注。
+        stream = cast(
+            "AsyncIterator[tuple[str, Any]]",
+            self.bundle.agent.astream(
+                agent_input,
+                config=config,
+                stream_mode=["messages", "tools"],
+                # 每步落盘：进程被杀也能续接，代价是略慢。
+                durability="sync",
+            ),
+        )
+        async for mode, payload in stream:
+            if mode == "messages":
+                chunk, meta = payload
+                if trace is not None:
+                    if _is_main_model_chunk(chunk, meta):
+                        trace.on_model_chunk(chunk, meta)
+                elif printer is not None:
+                    printer.feed(chunk, meta)
+            elif mode == "tools":
+                if trace is not None:
+                    trace.on_tool_event(payload)
+                else:
+                    _handle_tool_event(payload, tool_names)
+        if trace is not None:
+            trace.finish()
+
+    async def _pre_turn_id(self) -> str | None:
+        """本轮开始前的检查点 id；空会话为 None。"""
+        if self.pending_redo == _REDO_EMPTY:
+            return None
+        if self.pending_redo:
+            return self.pending_redo
+        state = await self.bundle.agent.aget_state(self._thread_config())
+        return _checkpoint_id(state)
+
+    def _thread_config(self) -> RunnableConfig:
+        configurable: dict[str, Any] = {"thread_id": self.thread_id}
+        if self.pending_redo and self.pending_redo != _REDO_EMPTY:
+            # 指定 checkpoint_id 即从该点分叉，等价于丢弃上一轮的消息。
+            configurable["checkpoint_id"] = self.pending_redo
+        return {"configurable": configurable}
+
+
+def _checkpoint_id(state: Any) -> str | None:
+    return _config_checkpoint_id(getattr(state, "config", None))
+
+
+def _config_checkpoint_id(config: Any) -> str | None:
+    if not isinstance(config, dict):
+        return None
+    configurable = config.get("configurable") or {}
+    return configurable.get("checkpoint_id")
+
+
+def _is_main_model_chunk(chunk: Any, meta: dict[str, Any]) -> bool:
+    """只放行主图模型节点的 token。
+
+    messages 流会同时推送：
+    - tools 节点与子 agent 的 `ToolMessage`（最终结果，不是待打印的 token）
+    - 中间件节点与嵌套图（子 agent）的模型输出
+    - 节点收尾时整条消息的重放（与 token 重复）
+    """
+    if not isinstance(chunk, AIMessageChunk):
+        return False
+    if meta.get("langgraph_node") != "model":
+        return False
+    ns = str(meta.get("langgraph_checkpoint_ns") or "")
+    return "|" not in ns
 
 
 def _chunk_text(chunk: Any) -> str:
@@ -110,9 +407,27 @@ def _chunk_text(chunk: Any) -> str:
     return "".join(parts)
 
 
-def _model_label(name: str | None) -> str:
-    try:
-        provider, model = resolve_model(name)
-    except ProviderConfigError:
-        return name or "未配置模型"
-    return f"{provider}:{model}"
+def _handle_tool_event(payload: Any, names: dict[str, str]) -> None:
+    """`tools` 流的事件；只打印开始与失败，输出增量太吵不展示。"""
+    if not isinstance(payload, dict):
+        return
+    event = payload.get("event")
+    call_id = str(payload.get("tool_call_id") or "")
+    if event == "tool-started":
+        name = str(payload.get("tool_name") or "tool")
+        if call_id:
+            names[call_id] = name
+        print_tool_start(name, _tool_detail(payload.get("input")))
+    elif event == "tool-error":
+        # tool-error 事件不带 tool_name，按 tool_call_id 关联开始时记下的名字。
+        print_tool_error(names.get(call_id, "tool"), str(payload.get("message") or "未知错误"))
+
+
+def _tool_detail(payload: Any) -> str:
+    if not isinstance(payload, dict):
+        return ""
+    for key in _TOOL_DETAIL_KEYS:
+        value = payload.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return ""

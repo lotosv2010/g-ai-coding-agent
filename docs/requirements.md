@@ -35,12 +35,13 @@
 ### 组成
 
 - **Prompts**：角色、工具使用规范、输出格式约束。
-- **Memory**：多轮会话历史，落 SQLite（`GAI_SESSION_DB`）。
+- **Memory**：多轮会话历史，经 LangGraph checkpointer 落 SQLite（`GAI_SESSION_DB`），见 `docs/specs/006-session-memory.md`。
 - **Tools**：单一职责的工具函数，用 `@tool` 装饰，入参用 Pydantic 模型。
 
 ### 能力要求
 
-- 多轮对话：以 Runnables 形式串联，会话状态可持久化。
+- 多轮对话：以 LangGraph 图编排，会话状态（消息、工作区文件）经 checkpointer 持久化，`thread_id` 为会话键；
+  可跨进程续接、可切换会话。不用已弃用的 `RunnableWithMessageHistory`，理由见 `docs/specs/006-session-memory.md`。
 - 多 Agent 协同 / 工作流：基于 LangGraph 编排，子 Agent 的职责与工具集分离。
 
 ## MCP

@@ -69,7 +69,20 @@ class Settings(BaseSettings):
     # OpenAI 兼容协议的官方端点；留空则用 SDK 默认
     deepseek_base_url: str | None = "https://api.deepseek.com/v1"
 
-    session_db: Path = Path("workspace/sessions.db")
+    session_db: Path = Field(
+        default=Path("workspace/sessions.db"),
+        description=(
+            "会话库：checkpointer 与 gaca_sessions 元数据共用；相对路径按进程当前目录解析，"
+            "`:memory:` 走内存库。"
+        ),
+    )
+    workspace_dir: Path = Field(
+        default=Path("workspace"),
+        description=(
+            "智能体文件工作区根目录；相对路径按进程当前目录解析，启动时自动创建。"
+            "会话库落在工作区内时对智能体禁用读写。"
+        ),
+    )
 
     @classmethod
     def settings_customise_sources(

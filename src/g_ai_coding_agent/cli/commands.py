@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 #: `none` 表示不是斜杠命令；`unknown` 表示斜杠命令但未识别。
-CommandKind = Literal["help", "exit", "model", "unknown", "none"]
+CommandKind = Literal["help", "exit", "model", "new", "sessions", "unknown", "none"]
 
 
 @dataclass(frozen=True)
@@ -25,6 +25,7 @@ def parse_command(line: str) -> Command:
     - `/exit`、`/quit` → `exit`
     - `/help` → `help`
     - `/model` → `model`（无参数时 `argument` 为 None）
+    - `/new` → `new`，`/sessions` → `sessions`
     - 其他 `/xxx` → `unknown`，`raw` 保留原输入
     """
     text = line.strip()
@@ -41,11 +42,17 @@ def parse_command(line: str) -> Command:
         return Command("help", raw=text)
     if normalized == "model":
         return Command("model", argument=argument, raw=text)
+    if normalized == "new":
+        return Command("new", raw=text)
+    if normalized == "sessions":
+        return Command("sessions", raw=text)
     return Command("unknown", raw=text)
 
 
 HELP_TEXT = """[bold]可用命令[/]
   [cyan]/model[/]          列出已配置的模型
   [cyan]/model <名称>[/]   切换到指定模型（别名或 provider:model）
+  [cyan]/new[/]            新建会话（当前会话保留，可稍后 /sessions 切回）
+  [cyan]/sessions[/]       列出历史会话并切换
   [cyan]/help[/]           显示本帮助
   [cyan]/exit[/]           退出（/quit 同效）"""

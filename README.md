@@ -50,4 +50,4 @@ uv run pytest -q
 - 首次运行 `uv run gaca` 会进入配置向导：模型源从预设（`deepseek` / `openai` / `anthropic`）中选择，不在预设内选「其他」手动输入；模型同样按源给出预设并可手动输入。结果写入 `~/.gaca/config.json`（权限 `0600`）。
 - 环境变量 `GAI_*` 优先级最高，供 CI 或临时覆盖；项目级 `.gaca/config.json` 覆盖用户级 `~/.gaca/config.json`。
 
-进入会话后：直接输入问题多轮对话，`/model` 查看并切换模型，`/help` 查看命令，`/exit` 退出。不要提交 `~/.gaca/config.json`（含明文 API Key）。
+进入会话后：直接输入问题多轮对话，`/model` 查看并切换模型，`/new` 开新会话，`/sessions` 列出并切换历史会话，`/help` 查看命令，`/exit` 退出。会话历史经 LangGraph checkpointer 存进 `workspace/sessions.db`，重开 `gaca` 自动续接最近一次会话；`gaca --new` 跳过续接。不要提交 `~/.gaca/config.json`（含明文 API Key）。

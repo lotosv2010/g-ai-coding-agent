@@ -3,6 +3,8 @@
 - `gaca`：首次运行自动走向导，之后直接进 REPL
 - `gaca init`：重新配置（覆盖用户级 `~/.gaca/config.json`）
 - `gaca --model <别名或 provider:model>`：以指定模型启动
+- `gaca --new`：忽略最近一次会话，开新会话
+- `gaca --trace`：逐步打印智能体的工作过程（步骤、工具调用与结果）
 - `gaca version`：打印版本号
 """
 
@@ -36,6 +38,16 @@ def main(
         "-m",
         help="模型别名或 provider:model；不带子命令时以该模型进入会话。",
     ),
+    new: bool = typer.Option(
+        False,
+        "--new",
+        help="不续接最近一次会话，直接开新会话。",
+    ),
+    trace: bool = typer.Option(
+        False,
+        "--trace",
+        help="逐步打印智能体的工作过程（步骤、工具调用与结果）。",
+    ),
 ) -> None:
     """不带子命令时启动交互式会话。"""
     if ctx.invoked_subcommand is not None:
@@ -49,7 +61,7 @@ def main(
     if not configured and run_wizard() is None:
         _fail("尚未完成配置，无法启动会话。")
 
-    asyncio.run(run_repl(model))
+    asyncio.run(run_repl(model, start_new=new, trace=trace))
 
 
 @app.command("init")

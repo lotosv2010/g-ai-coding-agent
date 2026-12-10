@@ -9,7 +9,8 @@
 
 | 命令 | 行为 |
 | --- | --- |
-| `gaca` | 未配置时先走向导，随后进入 REPL |
+| `gaca` | 未配置时先走向导；已配置时自动续接最近一次会话进入 REPL |
+| `gaca --new` | 同上，但忽略最近一次会话，直接开新会话 |
 | `gaca --model <别名或 provider:model>` | 以指定模型进入 REPL |
 | `gaca init` | 编辑用户级配置：已配置时进入编辑菜单，未配置时走完整向导 |
 | `gaca init --reset` | 忽略已有配置，从零走完整向导并覆盖 |
@@ -94,28 +95,34 @@
 
 ## REPL
 
-`cli/repl.py::run_repl()`：
+`cli/repl.py::run_repl()`，会话记忆细节见 `docs/specs/006-session-memory.md`：
 
-- 直接输入文本 → 追加 `HumanMessage`，用 `build_chat_model()` 装配的模型 `astream` 流式输出，
-  完整回复追加为 `AIMessage`；会话历史仅存内存，退出即丢失。
-- 请求失败时回滚本轮输入并打印错误，不终止会话。
+- 输入文本 → 经 `agents.build_agent()` 装配的图 `astream`，用 `stream_mode=["messages", "tools"]`
+  同时渲染模型流式输出与工具调用提示；历史由 LangGraph checkpointer 持久化，退出后可续接。
+- 启动时自动续接 `updated_at` 最新的会话（以 checkpointer 里确有检查点为准）；上次若在生成中途被杀，
+  先续接未完成的那一轮。`--new` 跳过续接。
+- 请求失败时**不终止会话**，下一轮从本轮开始前的检查点分叉，失败那轮不进入后续上下文。
 - 斜杠命令（`cli/commands.py`）：
 
 | 命令 | 行为 |
 | --- | --- |
 | `/model` | 列出配置中的模型别名与当前模型 |
-| `/model <名称>` | 重新 `build_chat_model(name)` 并切换 |
+| `/model <名称>` | 重新 `build_agent(name)` 切换模型；复用同一 checkpointer 连接，`thread_id` 与历史保留 |
+| `/new` | 新建会话（`uuid7` 作 thread id），当前会话保留，可稍后用 `/sessions` 切回 |
+| `/sessions` | 按最近使用排序列出历史会话并切换；非 TTY 下退化为编号输入 |
 | `/help` | 显示帮助 |
 | `/exit`、`/quit` | 退出 |
 
 ## 边界
 
-- 分层：`cli → config / llm`，不反向依赖；MVP 不经过 `agents/`。
-- 暂不支持：会话持久化、`--trace`、动态拉取网关模型列表、向导校验连通性。
+- 分层：`cli → agents → llm / config`，不反向依赖；`cli/` 不直接 import `deepagents`。
+- 暂不支持：`--trace`、动态拉取网关模型列表、向导校验连通性。
 
 ## 相关文件
 
 ```
 config/{__init__,paths,models,store,settings}.py
-cli/{main,wizard,repl,commands,render}.py
+llm/{__init__,registry}.py
+agents/{assembly,sessions,__init__}.py
+cli/{main,wizard,repl,commands,render,select}.py
 ```
