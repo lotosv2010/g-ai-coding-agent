@@ -12,7 +12,7 @@ from typing import Any
 
 from rich.text import Text
 
-from .render import console
+from .render import console, print_markdown
 
 #: 前缀加粗但仍为灰色；正文统一 dim，和白色的最终回答区分开。
 _ROLE_STYLE = "bold dim"
@@ -126,8 +126,8 @@ class TraceRenderer:
         if intermediate:
             print_log(PREFIX_AGENT, text)
         else:
-            # 终端默认前景色：暗色主题下即白色，且亮色主题不会看不见。
-            console.print(text, markup=False, highlight=False)
+            # 最终回答按 Markdown 渲染；过程行保持灰色原文，避免样式打架。
+            print_markdown(text)
 
     def _print_call(self, name: str, payload: Any) -> None:
         detail = format_tool_args(name, payload)

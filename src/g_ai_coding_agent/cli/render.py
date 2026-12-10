@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import re
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from datetime import datetime
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as pkg_version
@@ -10,6 +11,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from rich.console import Console
+from rich.markdown import Markdown
+from rich.segment import Segment, Segments
 from rich.spinner import SPINNERS
 from rich.status import Status
 from rich.table import Table
@@ -71,6 +74,98 @@ def print_banner(model_label: str, *, workspace: Path | None = None) -> None:
 
 def print_info(message: str) -> None:
     console.print(message, style="dim")
+
+
+#: rich 渲染列表时写死的项目符号 U+2022；GBK（旧 Windows 控制台）编码不了。
+_BULLET = "•"
+_BULLET_FALLBACK = "-"
+
+#: 代码围栏起始行：0-3 个空格缩进，反引号或波浪线至少三个。
+_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def print_markdown(text: str) -> None:
+    """把一段 Markdown 渲染到终端。
+
+    rich 的列表项目符号是硬编码的 `•`，GBK 控制台写出去会抛
+    `UnicodeEncodeError`，这种环境下降级成 `-` 再输出。
+    """
+    renderable = Markdown(text)
+    if _can_encode(_BULLET):
+        console.print(renderable)
+        return
+    console.print(Segments(_downgrade(console.render(renderable, console.options))))
+
+
+def _can_encode(char: str) -> bool:
+    try:
+        char.encode(console.encoding)
+        return True
+    except (LookupError, UnicodeEncodeError):
+        return False
+
+
+def _downgrade(segments: Iterable[Segment]) -> Iterator[Segment]:
+    for segment in segments:
+        if segment.text and _BULLET in segment.text:
+            yield Segment(segment.text.replace(_BULLET, _BULLET_FALLBACK), segment.style)
+        else:
+            yield segment
+
+
+class MarkdownStream:
+    """增量文本按块渲染：兼顾流式输出与 Markdown 样式。
+
+    逐 token 直接打印只能看到 `**粗体**`、列表和表格的源码。这里按行消费，
+    遇到代码围栏外的空行就切块，块完整后交给 `print_markdown`；剩余部分
+    留到下一块或收尾时再渲染。
+    """
+
+    def __init__(self, emit: Callable[[str], None] = print_markdown) -> None:
+        self._emit = emit
+        self._buffer = ""
+        self._block: list[str] = []
+        self._fence: str | None = None
+
+    def feed(self, text: str) -> None:
+        self._buffer += text
+        while (newline := self._buffer.find("\n")) != -1:
+            line = self._buffer[:newline]
+            self._buffer = self._buffer[newline + 1 :]
+            self._on_line(line)
+
+    def flush(self) -> None:
+        """收尾：剩余文本（可能还没等到空行）作为最后一块渲染。"""
+        if self._buffer:
+            self._block.append(self._buffer)
+            self._buffer = ""
+        self._emit_block()
+        self._fence = None
+
+    def _on_line(self, line: str) -> None:
+        self._fence = _advance_fence(self._fence, line)
+        # 围栏内的空行是代码的一部分，不能当块边界。
+        if self._fence is None and not line.strip():
+            self._emit_block()
+        else:
+            self._block.append(line)
+
+    def _emit_block(self) -> None:
+        block = "\n".join(self._block).strip()
+        self._block.clear()
+        if block:
+            self._emit(block)
+
+
+def _advance_fence(fence: str | None, line: str) -> str | None:
+    """跟踪代码围栏状态；同种标记出现即视为开/关。"""
+    match = _FENCE_RE.match(line)
+    if match is None:
+        return fence
+    marker = match.group(1)[0]
+    if fence is None:
+        return marker
+    return None if marker == fence else fence
 
 
 class Spinner:

@@ -97,6 +97,11 @@ pwsh -File scripts/setup-sandbox.ps1     # 初始化 Lima 沙盒（后续阶段�
 
 - 全仓库 UTF-8，无 BOM。
 - Rich 在旧版 Windows 控制台按 GBK 编码输出，提示符/装饰字符只用 ASCII（如 `>`），否则 `UnicodeEncodeError`。
+- rich 的 Markdown 渲染器把列表项目符号硬编码成 `•`（U+2022），不在 GBK 码表里，
+  `console.print(Markdown(...))` 在旧控制台直接抛 `UnicodeEncodeError`。`cli/render.py` 的
+  `print_markdown` 先探测编码，不支持时把渲染出的 Segment 里的项目符号降级成 `-`。
+- 模型回答不能逐 token 直接打印（只会得到 `**粗体**`、表格源码），用 `render.MarkdownStream`
+  按行缓冲、在代码围栏外的空行处切块渲染；代价是长段落要等到块结束才出现。
 - 向导的 API Key 走 `getpass`：管道或重定向输入时在 Windows 会阻塞，需在真实终端运行。
 
 ## 配置

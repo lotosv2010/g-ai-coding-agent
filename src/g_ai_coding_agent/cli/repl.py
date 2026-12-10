@@ -28,6 +28,7 @@ from g_ai_coding_agent.llm import ProviderConfigError, available_models
 from .commands import COMMANDS, HELP_TEXT, CommandSpec, parse_command
 from .prompt import read_line
 from .render import (
+    MarkdownStream,
     Spinner,
     console,
     format_local_time,
@@ -35,6 +36,7 @@ from .render import (
     print_error,
     print_incomplete_turn,
     print_info,
+    print_markdown,
     print_memory_status,
     print_models,
     print_session_banner,
@@ -116,13 +118,16 @@ async def run_repl(
 
 
 class _Printer:
-    """把模型 token 分块打印到终端，并按消息 id 在多个回复段之间补换行。"""
+    """按 Markdown 块渲染模型回答，兼顾流式与样式。
 
-    def __init__(self) -> None:
+    逐 token 直接打印只能看到 `**粗体**`、列表和表格的源码；这里攒到块
+    边界（空行，代码围栏内除外）再交给 rich 渲染。
+    """
+
+    def __init__(self, spinner: Spinner | None = None) -> None:
         self._run_id: str | None = None
-        self.printed = False
-        #: 当前行是否还有未收尾的模型输出；trace 行前需要先换行。
-        self._open_line = False
+        self._stream = MarkdownStream(emit=self._emit)
+        self._spinner = spinner
 
     def feed(self, chunk: Any, meta: dict[str, Any]) -> None:
         if not _is_main_model_chunk(chunk, meta):
@@ -130,21 +135,21 @@ class _Printer:
         text = _chunk_text(chunk)
         if not text:
             return
-        # 同一轮里「说一句 → 调工具 → 再说」是不同 id，段间需要换行。
+        # 同一轮里「说一句 → 调工具 → 再说」是不同 id，段间先收尾。
         if self._run_id is not None and chunk.id != self._run_id:
-            self.ensure_newline()
+            self.flush()
         self._run_id = chunk.id
-        # soft_wrap：交给终端自然换行，避免逐块打印时在块边界断行。
-        # markup=False：模型输出常含 `[`，不能让 rich 当成标记。
-        console.print(text, end="", markup=False, highlight=False, soft_wrap=True)
-        self.printed = True
-        self._open_line = True
+        self._stream.feed(text)
 
-    def ensure_newline(self) -> None:
-        """模型输出停在半行时补一个换行，让后续 trace 行从行首开始。"""
-        if self._open_line:
-            console.print()
-            self._open_line = False
+    def flush(self) -> None:
+        """把缓冲的剩余文本打出来（段结束、工具行之前、本轮结束）。"""
+        self._stream.flush()
+
+    def _emit(self, text: str) -> None:
+        # 第一块文本要出现时先停掉等待指示，避免和输出抢同一行。
+        if self._spinner is not None:
+            self._spinner.stop()
+        print_markdown(text)
 
 
 class _Session:
@@ -404,12 +409,12 @@ class _Session:
         self.pending_redo = None
 
     async def _consume(self, agent_input: Any, config: RunnableConfig) -> None:
-        # trace 模式下由 TraceRenderer 统一输出（含最终回答），不再走逐 token 打印。
+        # trace 模式下由 TraceRenderer 统一输出（含最终回答），不再走块渲染。
         trace = TraceRenderer() if self.trace else None
-        printer = None if trace is not None else _Printer()
-        tool_names: dict[str, str] = {}
         # trace 模式本身一直在输出，再叠一个 spinner 只会互相打架。
         busy = None if trace is not None else self.spinner
+        printer = None if trace is not None else _Printer(busy)
+        tool_names: dict[str, str] = {}
         if busy is not None:
             busy.start("boondoggling")
         # 多模式时每项是 (mode, payload)；模型的类型存根没覆盖这个重载，显式标注。
@@ -431,18 +436,14 @@ class _Session:
                         if _is_main_model_chunk(chunk, meta):
                             trace.on_model_chunk(chunk, meta)
                     elif printer is not None:
-                        # 第一个 token 到达即停掉等待指示，让文字从行首开始。
-                        if (
-                            busy is not None
-                            and _is_main_model_chunk(chunk, meta)
-                            and _chunk_text(chunk)
-                        ):
-                            busy.stop()
                         printer.feed(chunk, meta)
                 elif mode == "tools":
                     if trace is not None:
                         trace.on_tool_event(payload)
                     else:
+                        # 工具行之前先收尾已生成的文本，避免顺序颠倒。
+                        if printer is not None:
+                            printer.flush()
                         if busy is not None:
                             busy.stop()
                         _handle_tool_event(payload, tool_names)
@@ -451,6 +452,9 @@ class _Session:
         finally:
             if busy is not None:
                 busy.stop()
+            if printer is not None:
+                # 异常中断也要把已生成的部分打出来，和逐 token 流式时一致。
+                printer.flush()
         if trace is not None:
             trace.finish()
 
