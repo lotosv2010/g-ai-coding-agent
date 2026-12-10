@@ -1,0 +1,54 @@
+"""落盘配置模型：`~/.gaca/config.json` 与 `.gaca/config.json` 的结构。"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+#: 内置模型源；顺序即向导菜单顺序。
+BUILTIN_PROVIDERS: tuple[str, ...] = ("deepseek", "openai", "anthropic")
+
+#: 模型源名；内置名与用户手动输入的自定义名共用同一命名空间。
+ProviderName = str
+
+
+class CustomProvider(BaseModel):
+    """用户手动输入的模型源：兼容协议 + 地址 + 凭证。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    protocol: Literal["openai", "anthropic"] = Field(
+        default="openai",
+        description="兼容协议：openai 走 ChatOpenAI，anthropic 走 ChatAnthropic。",
+    )
+    base_url: str | None = Field(default=None, description="服务地址。")
+    api_key: str | None = Field(default=None, description="API Key（明文落盘，文件权限 0600）。")
+
+
+class GacaConfig(BaseModel):
+    """配置文件内容；字段名与 `Settings` 一一对应，便于直接回填。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    provider: ProviderName = Field(default="openai", description="模型源，首次配置默认 openai。")
+    model: str | None = Field(default=None, description="默认模型名。")
+    models: dict[str, str] = Field(
+        default_factory=dict,
+        description="模型列表：别名 → provider:model（或裸模型名）。",
+    )
+    role_models: dict[str, str] = Field(
+        default_factory=dict,
+        description="按角色分配的模型；未配置的角色回落默认。",
+    )
+
+    providers: dict[str, CustomProvider] = Field(
+        default_factory=dict,
+        description="自定义模型源：名称 → 协议/地址/凭证；内置模型源不写在这里。",
+    )
+
+    openai_api_key: str | None = None
+    openai_base_url: str | None = None
+    anthropic_api_key: str | None = None
+    deepseek_api_key: str | None = None
+    deepseek_base_url: str | None = "https://api.deepseek.com/v1"
