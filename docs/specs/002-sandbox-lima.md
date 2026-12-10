@@ -2,7 +2,8 @@
 
 ## 目标
 
-用 Lima-VM 提供隔离的 Linux 执行环境，让智能体能在其中安装依赖、运行代码、起容器，并把结果回传。决策见 `docs/decisions/0002-lima-vm-as-sandbox.md`（待补写）。
+用 Lima-VM 提供隔离的 Linux 执行环境，让智能体能在其中安装依赖、运行代码、起容器，并把结果回传。
+选型决策见本规格「运行时封装」一节（不另设 ADR 目录）。
 
 ## 实例生命周期
 
@@ -14,7 +15,8 @@
 | 删除 | `limactl delete <instance>` |
 | 执行命令 | `limactl shell <instance> -- <cmd>` |
 
-实例名由 `GAI_LIMA_INSTANCE` 指定，模板由可选的 `GAI_LIMA_TEMPLATE` 指定。
+实例名由 `GAI_LIMA_INSTANCE` 指定，模板由可选的 `GAI_LIMA_TEMPLATE` 指定。这两个变量目前**无代码消费**，
+`Settings` 也尚无对应字段，P4 落地时才接入。
 
 ## 工具链
 
@@ -35,6 +37,8 @@
 - CPU / 内存 / 磁盘通过 Lima 模板配置，默认按本机规格取保守值。
 - 单条命令超时由 `GAI_SANDBOX_TIMEOUT_SECONDS` 控制。
 - 可写目录限定为 `GAI_SANDBOX_WORKDIR`（默认 `/home/agent/workspace`）。
+
+以上 `GAI_SANDBOX_*` 同样在 P4 落地前无代码消费。
 
 ## 编码
 

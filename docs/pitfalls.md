@@ -14,8 +14,18 @@ pwsh -File scripts/setup-sandbox.ps1     # 初始化 Lima 沙盒（后续阶段�
 
 ## deepagents
 
-- `create_deep_agent(permissions=...)` 必须传给 `create_deep_agent` 本身，传给 `FilesystemMiddleware` 无效。
+- `create_deep_agent(permissions=...)` 与 `FilesystemMiddleware(permissions=...)` 都接受权限参数；
+  两边都传且值不相等时才抛 `ValueError`。本项目只在 `create_deep_agent` 一处传，避免重复。
 - 自定义沙盒继承 `BaseSandbox`，只需实现 `execute()` / `upload_files()` / `download_files()` / `id`；其余文件操作都由 `execute()` 派生。
+- 沙盒后端（实现 `SandboxBackendProtocol`、支持执行）叠加 `permissions` 时，`FilesystemMiddleware._set_permissions()`
+  要求所有权限路径都落在 `CompositeBackend` 的路由前缀内，否则直接抛 `NotImplementedError`。默认的会话库
+  deny 规则必然触发，因此 P4 **不能「只替换 backend」**：需用 `CompositeBackend` 把受保护路径路由到非执行后端，
+  或把权限规则限定在路由前缀内。见 `docs/specs/001-agent-core.md`、`006-session-memory.md`。
+- 版本约束（按 `.venv` 内 0.7.46 源码核验；升级前逐条确认）：
+  - backend 参数必须传**实例**：工厂函数在 **0.7** 已移除。
+  - `FilesystemMiddleware(_permissions=...)` 自 **0.7.31** 弃用、**0.9.0** 移除；当前锁 `<0.8` 安全，升 0.9 前必须改。
+  - `create_deep_agent(model=None)` 自 **0.5.3** 弃用、**1.0.0** 移除；本项目始终显式传模型实例，无风险。
+  - `BASE_AGENT_PROMPT` 自 **0.7.0** 弃用、**0.9.0** 移除。
 
 ## LangGraph / 会话
 
@@ -69,3 +79,5 @@ pwsh -File scripts/setup-sandbox.ps1     # 初始化 Lima 沙盒（后续阶段�
 ## 配置
 
 - Windows 上 `os.chmod(0o600)` 只影响只读位，配置文件权限保护实际只在 POSIX 生效。
+- `Settings` 未配置 `env_file`，仓库根的 `.env` **不会被读取**（`docs/specs/005-cli-and-config.md` 亦如此说明）。
+  不要依赖 `.env`；配置走 `GAI_*` 环境变量或 `~/.gaca/config.json` / `.gaca/config.json`。

@@ -42,17 +42,18 @@
 
 - 多轮对话：以 LangGraph 图编排，会话状态（消息、工作区文件）经 checkpointer 持久化，`thread_id` 为会话键；
   可跨进程续接、可切换会话。不用已弃用的 `RunnableWithMessageHistory`，理由见 `docs/specs/006-session-memory.md`。
-- 多 Agent 协同 / 工作流：基于 LangGraph 编排，子 Agent 的职责与工具集分离。
+- 多 Agent 协同 / 工作流：基于 LangGraph 编排，子 Agent 的职责与工具集分离。当前只有 deepagents
+  自动注入的 `general-purpose` 子 agent 与 `task` 工具，自定义 subagents 尚未接入。
 
 ## MCP
 
 ### 内置 Tools
 
-| 工具 | 说明 |
-| --- | --- |
-| File | 读写、检索文件 |
-| Shell | 执行命令 |
-| Perl | 文本处理（正则、批量替换） |
+| 工具 | 说明 | 现状 |
+| --- | --- | --- |
+| File | 读写、检索文件 | 已由 deepagents `FilesystemMiddleware` 提供（限定 `workspace/`） |
+| Shell | 执行命令 | 依赖 P4 沙盒，尚未实现 |
+| Perl | 文本处理（正则、批量替换） | 未实现 |
 
 ### 自研 Tools
 

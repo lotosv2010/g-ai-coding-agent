@@ -41,7 +41,9 @@ def build_agent(
 - 其余异常包成 `AgentBuildError`，CLI 打印后退出，不打印堆栈。
 - `backend=None` → 工作区 `FilesystemBackend`（`virtual_mode=True`，限定 `Settings.workspace_dir`，
   默认 `workspace/`）。`LocalShellBackend` 明确不用：任意命令，违反「不得写入 `workspace/` 以外路径」。
-  P4 换沙盒时只替换 `backend`，签名不变。
+  P4 换沙盒时**不能只替换 `backend`**：沙盒后端支持执行，带执行能力的后端叠加默认 deny 权限会抛
+  `NotImplementedError`；需改用 `CompositeBackend` 把受保护路径路由到非执行后端，或把权限规则限定在
+  路由前缀内，签名可保持不变。详见 `docs/pitfalls.md`。
 - `store=` 是跨会话记忆入口（`StoreBackend` / `CompositeBackend`），本轮固定传 `None`，见「边界」。
 
 ## 会话元数据表

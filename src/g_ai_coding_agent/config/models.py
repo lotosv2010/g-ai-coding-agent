@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -52,3 +53,8 @@ class GacaConfig(BaseModel):
     anthropic_api_key: str | None = None
     deepseek_api_key: str | None = None
     deepseek_base_url: str | None = "https://api.deepseek.com/v1"
+
+    session_db: Path | None = Field(default=None, description="会话库路径；缺省回落 Settings 默认值。")
+    workspace_dir: Path | None = Field(
+        default=None, description="智能体工作区根目录；缺省回落 Settings 默认值。"
+    )

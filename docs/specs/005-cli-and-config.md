@@ -12,6 +12,7 @@
 | `gaca` | 未配置时先走向导；已配置时自动续接最近一次会话进入 REPL |
 | `gaca --new` | 同上，但忽略最近一次会话，直接开新会话 |
 | `gaca --model <别名或 provider:model>` | 以指定模型进入 REPL |
+| `gaca --trace` | 开启 LangChain 调用追踪（`langchain_core` 回调打点）进入 REPL |
 | `gaca init` | 编辑用户级配置：已配置时进入编辑菜单，未配置时走完整向导 |
 | `gaca init --reset` | 忽略已有配置，从零走完整向导并覆盖 |
 | `gaca version` | 打印包版本 |
@@ -116,13 +117,13 @@
 ## 边界
 
 - 分层：`cli → agents → llm / config`，不反向依赖；`cli/` 不直接 import `deepagents`。
-- 暂不支持：`--trace`、动态拉取网关模型列表、向导校验连通性。
+- 暂不支持：动态拉取网关模型列表、向导校验连通性。
 
 ## 相关文件
 
 ```
 config/{__init__,paths,models,store,settings}.py
-llm/{__init__,registry}.py
+llm/__init__.py
 agents/{assembly,sessions,__init__}.py
-cli/{main,wizard,repl,commands,render,select}.py
+cli/{main,wizard,repl,commands,render,select,trace}.py
 ```
