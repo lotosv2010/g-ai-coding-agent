@@ -37,7 +37,8 @@ src/g_ai_coding_agent/
 - `tests/`：测试
 - `deploy/`：nginx / openfaas / mysql 部署资产
 - `scripts/`：环境初始化脚本
-- `workspace/`：运行时唯一可写目录（不入库）
+- `workspace/`：历史遗留的默认工作区（已不入库）；现在缺省工作区就是 `gaca` 启动目录，状态另有存放位置
+- `~/.gaca/`：全局系统目录——用户级配置、全局记忆 `memory/`、按项目隔离的会话库与项目记忆 `projects/<key>/`；不在仓库内
 
 ## 开发
 
@@ -47,9 +48,13 @@ uv run gaca --help
 uv run pytest -q
 ```
 
+安装、配置、运行与断点调试的完整步骤见 [docs/dev-setup.md](docs/dev-setup.md)。
+
 配置走首次向导：
 
 - 首次运行 `uv run gaca` 会进入配置向导：模型源从预设（`deepseek` / `openai` / `anthropic`）中选择，不在预设内选「其他」手动输入；模型同样按源给出预设并可手动输入。结果写入 `~/.gaca/config.json`（权限 `0600`）。
 - 环境变量 `GAI_*` 优先级最高，供 CI 或临时覆盖；项目级 `.gaca/config.json` 覆盖用户级 `~/.gaca/config.json`。
 
-进入会话后：直接输入问题多轮对话，`/model` 查看并切换模型，`/new` 开新会话，`/sessions` 列出并切换历史会话，`/help` 查看命令，`/exit` 退出。会话历史经 LangGraph checkpointer 存进 `workspace/sessions.db`，重开 `gaca` 自动续接最近一次会话；`gaca --new` 跳过续接；`gaca --trace` 打开 LangChain 调用追踪。不要提交 `~/.gaca/config.json`（含明文 API Key）。
+进入会话后：直接输入问题多轮对话，`/model` 查看并切换模型，`/new` 开新会话，`/sessions` 列出并切换历史会话，`/memory` 查看长期记忆占用，`/help` 查看命令，`/exit` 退出。会话历史经 LangGraph checkpointer 存进 `~/.gaca/projects/<项目 key>/sessions.db`（可用 `GAI_STATE_DIR` / `GAI_SESSION_DB` 覆盖），重开 `gaca` 自动续接最近一次会话；`gaca --new` 跳过续接；`gaca --trace` 打开 LangChain 调用追踪。想直接操作已有项目目录时用 `gaca -w <目录>`（该目录即工作区，不再追加 `workspace/`）。旧版落在 `workspace/` 里的 `sessions.db` 与 `memory/` 用 `gaca migrate` 搬到 `~/.gaca`。不要提交 `~/.gaca/config.json`（含明文 API Key）。
+
+长期记忆分两层，每次启动注入：全局 `~/.gaca/memory/` 放 `SOUL.md`（语气，只读）与 `USER.md`（用户画像），跨项目复用；项目状态目录 `memory/` 放 `AGENTS.md`（工作规则）、`TOOLS.md`（工具经验）、`MEMORY.md`（长期结论），`notes/YYYY-MM-DD.md` 按天记录过程，启动时注入今天与昨天。文件可直接编辑；用 `GAI_MEMORY_ENABLED=false` 关闭。规格见 `docs/specs/008-memory.md` 与 `docs/specs/009-directory-layout.md`。

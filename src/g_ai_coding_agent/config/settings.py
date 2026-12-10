@@ -16,11 +16,16 @@ from pydantic.fields import FieldInfo
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 from .models import CustomProvider, ProviderName
+from .paths import get_project_root
 from .store import load_file_config
 
 
 class FileConfigSource(PydanticBaseSettingsSource):
-    """把 `~/.gaca/config.json` 与 `.gaca/config.json` 作为一层配置来源。"""
+    """把 `~/.gaca/config.json` 与 `.gaca/config.json` 作为一层配置来源。
+
+    项目级配置跟随 `set_project_root()`，`--workspace` 指向别的目录时读的是那个目录的
+    `.gaca/config.json`，而不是进程启动目录。
+    """
 
     def get_field_value(
         self, field: FieldInfo, field_name: str
@@ -29,7 +34,7 @@ class FileConfigSource(PydanticBaseSettingsSource):
         return None, field_name, False
 
     def __call__(self) -> dict[str, Any]:
-        return load_file_config()
+        return load_file_config(get_project_root())
 
 
 class Settings(BaseSettings):
@@ -69,19 +74,30 @@ class Settings(BaseSettings):
     # OpenAI 兼容协议的官方端点；留空则用 SDK 默认
     deepseek_base_url: str | None = "https://api.deepseek.com/v1"
 
-    session_db: Path = Field(
-        default=Path("workspace/sessions.db"),
+    session_db: Path | None = Field(
+        default=None,
         description=(
-            "会话库：checkpointer 与 gaca_sessions 元数据共用；相对路径按进程当前目录解析，"
-            "`:memory:` 走内存库。"
+            "会话库：checkpointer 与 gaca_sessions 元数据共用；缺省落在项目状态目录，"
+            "相对路径按项目根解析，`:memory:` 走内存库。"
         ),
     )
-    workspace_dir: Path = Field(
-        default=Path("workspace"),
+    workspace_dir: Path | None = Field(
+        default=None,
         description=(
-            "智能体文件工作区根目录；相对路径按进程当前目录解析，启动时自动创建。"
-            "会话库落在工作区内时对智能体禁用读写。"
+            "智能体文件工作区根目录；缺省为项目根（即 `gaca` 启动目录），"
+            "相对路径按项目根解析。`--workspace` 优先于本项。"
         ),
+    )
+    state_dir: Path | None = Field(
+        default=None,
+        description=(
+            "项目状态目录（会话库、项目记忆）；缺省为 `~/.gaca/projects/<项目 key>/`，"
+            "相对路径按项目根解析。"
+        ),
+    )
+    memory_enabled: bool = Field(
+        default=True,
+        description="是否启用两层长期记忆（GAI_MEMORY_ENABLED）。",
     )
 
     @classmethod

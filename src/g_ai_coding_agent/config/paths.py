@@ -1,11 +1,35 @@
-"""配置文件路径：用户级 `~/.gaca` 与项目级 `<cwd>/.gaca`。"""
+"""配置文件与运行时目录路径：用户级 `~/.gaca`、项目级 `<项目根>/.gaca`。
+
+本模块不依赖配置层其他模块，供 `store` / `settings` / `layout` 共用，避免循环导入。
+"""
 
 from __future__ import annotations
 
+import hashlib
+import re
 from pathlib import Path
 
 CONFIG_DIR_NAME = ".gaca"
 CONFIG_FILE_NAME = "config.json"
+GLOBAL_MEMORY_DIR_NAME = "memory"
+PROJECTS_DIR_NAME = "projects"
+
+#: 项目 key 长度上限；超出时截断并追加哈希后缀。
+_MAX_KEY_LEN = 64
+
+#: 当前进程的项目根；由 CLI 在解析 `--workspace` 后设置。
+_project_root: Path | None = None
+
+
+def set_project_root(root: Path | None) -> None:
+    """设置当前项目根；`None` 表示回落到进程当前目录。"""
+    global _project_root
+    _project_root = root.expanduser().resolve() if root is not None else None
+
+
+def get_project_root() -> Path:
+    """当前项目根；未显式设置时为进程当前目录。"""
+    return _project_root or Path.cwd()
 
 
 def user_config_dir() -> Path:
@@ -20,4 +44,40 @@ def user_config_path() -> Path:
 
 def project_config_path(cwd: Path | None = None) -> Path:
     """项目级配置文件，覆盖用户级同名键；不存在时忽略。"""
-    return (cwd or Path.cwd()) / CONFIG_DIR_NAME / CONFIG_FILE_NAME
+    return (cwd or get_project_root()) / CONFIG_DIR_NAME / CONFIG_FILE_NAME
+
+
+def global_memory_dir() -> Path:
+    """跨项目复用的全局记忆目录：`~/.gaca/memory/`。"""
+    return user_config_dir() / GLOBAL_MEMORY_DIR_NAME
+
+
+def projects_root() -> Path:
+    """按项目隔离的状态根：`~/.gaca/projects/`。"""
+    return user_config_dir() / PROJECTS_DIR_NAME
+
+
+def project_key(root: Path) -> str:
+    """把项目根绝对路径清洗成目录名，规则见 `docs/specs/009-directory-layout.md`。"""
+    text = str(root.expanduser().resolve())
+    slug = re.sub(r"[^A-Za-z0-9._-]", "-", text).strip("-")
+    if not slug:
+        return f"root-{_digest(text)}"
+    if len(slug) > _MAX_KEY_LEN:
+        head = slug[: _MAX_KEY_LEN - 9].rstrip("-")
+        return f"{head}-{_digest(text)}"
+    return slug
+
+
+def project_state_dir(root: Path) -> Path:
+    """项目状态目录：`~/.gaca/projects/<key>/`。"""
+    return projects_root() / project_key(root)
+
+
+def project_memory_dir(root: Path) -> Path:
+    """项目记忆目录：`<state_dir>/memory/`。"""
+    return project_state_dir(root) / GLOBAL_MEMORY_DIR_NAME
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:8]

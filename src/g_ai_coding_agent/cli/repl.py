@@ -20,11 +20,11 @@ from g_ai_coding_agent.agents import (
     SessionMeta,
     SessionStore,
     build_agent,
+    memory_status,
     new_thread_id,
     open_checkpointer,
-    resolve_db_path,
 )
-from g_ai_coding_agent.config import get_settings
+from g_ai_coding_agent.config import RuntimePaths, Settings, get_settings
 from g_ai_coding_agent.llm import ProviderConfigError, available_models
 
 from .commands import HELP_TEXT, parse_command
@@ -35,6 +35,7 @@ from .render import (
     print_error,
     print_incomplete_turn,
     print_info,
+    print_memory_status,
     print_models,
     print_session_banner,
     print_session_persist_hint,
@@ -54,20 +55,28 @@ _TOOL_DETAIL_KEYS = ("file_path", "path", "pattern", "command", "query", "url")
 async def run_repl(
     model_name: str | None = None,
     *,
+    paths: RuntimePaths,
     start_new: bool = False,
     trace: bool = False,
 ) -> None:
     """进入交互循环；`model_name` 可为别名、`provider:model` 或 None。
 
+    `paths` 由 CLI 一次解析后传入（工作区、状态目录、会话库、两层记忆），
+    `/model` 重建智能体时沿用同一份，不会重新按 cwd 推导。
     `trace` 为真时逐步打印模型推理、工具调用与结果（见 `cli/trace.py`）。
     """
     settings = get_settings()
-    db_path = resolve_db_path(settings.session_db)
+    db_path = paths.session_db
 
     # 全 REPL 只开一个 saver：/model 重建 agent 时复用同一连接。
     async with open_checkpointer(db_path) as ckpt, SessionStore.open(db_path) as store:
         try:
-            bundle = build_agent(model_name, checkpointer=ckpt.saver, settings=settings)
+            bundle = build_agent(
+                model_name,
+                checkpointer=ckpt.saver,
+                settings=settings,
+                paths=paths,
+            )
         except ProviderConfigError as exc:
             print_error(str(exc))
             print_info("运行 `gaca init` 重新配置后重试。")
@@ -79,7 +88,14 @@ async def run_repl(
         if not ckpt.persistent:
             print_session_persist_hint(ckpt.detail)
 
-        session = _Session(bundle=bundle, store=store, saver=ckpt.saver, trace=trace)
+        session = _Session(
+            bundle=bundle,
+            store=store,
+            saver=ckpt.saver,
+            settings=settings,
+            paths=paths,
+            trace=trace,
+        )
         await session.start(model_name, start_new=start_new)
         await session.loop()
 
@@ -125,11 +141,15 @@ class _Session:
         bundle: AgentBundle,
         store: SessionStore,
         saver: BaseCheckpointSaver,
+        settings: Settings,
+        paths: RuntimePaths,
         trace: bool = False,
     ) -> None:
         self.bundle = bundle
         self.store = store
         self.saver = saver
+        self.settings = settings
+        self.paths = paths
         self.trace = trace
         self.thread_id = ""
         self.model_name: str | None = None
@@ -137,6 +157,14 @@ class _Session:
         self.pending_redo: str | None = None
 
     # ---------- 启动与切换 ----------
+
+    def _print_banner(self) -> None:
+        print_banner(
+            self.bundle.label,
+            session=self.thread_id[:8],
+            workspace=self.paths.workspace_root,
+            state=self.paths.state_dir,
+        )
 
     async def start(self, model_name: str | None, *, start_new: bool) -> None:
         self.model_name = model_name
@@ -164,7 +192,7 @@ class _Session:
         self.thread_id = new_thread_id()
         self.pending_redo = None
         await self.store.touch(self.thread_id, model=self.bundle.label)
-        print_banner(self.bundle.label, session=self.thread_id[:8])
+        self._print_banner()
 
     async def switch_session(self) -> None:
         metas = await self.store.list()
@@ -199,7 +227,7 @@ class _Session:
         if meta is None:
             meta = await self.store.get(thread_id)
         count = len(state.values.get("messages", []))
-        print_banner(self.bundle.label, session=thread_id[:8])
+        self._print_banner()
         if meta is not None:
             print_session_banner(
                 meta.preview,
@@ -213,7 +241,12 @@ class _Session:
             print_models(available_models(), self.model_name or self.bundle.label)
             return
         try:
-            bundle = build_agent(name, checkpointer=self.saver)
+            bundle = build_agent(
+                name,
+                checkpointer=self.saver,
+                settings=self.settings,
+                paths=self.paths,
+            )
         except (ProviderConfigError, AgentBuildError) as exc:
             print_error(str(exc))
             return
@@ -221,6 +254,16 @@ class _Session:
         self.model_name = name
         await self.store.touch(self.thread_id, model=bundle.label)
         print_info(f"已切换模型：{bundle.label}（当前会话历史保留）")
+
+    def _show_memory(self) -> None:
+        """`/memory`：启动时快照下的两层记忆文件占用与预算。"""
+        rows = memory_status(self.paths) if self.settings.memory_enabled else []
+        print_memory_status(
+            rows,
+            project_memory=self.paths.project_memory,
+            global_memory=self.paths.global_memory,
+            enabled=self.settings.memory_enabled,
+        )
 
     # ---------- 主循环 ----------
 
@@ -255,6 +298,9 @@ class _Session:
             return True
         if command.kind == "sessions":
             await self.switch_session()
+            return True
+        if command.kind == "memory":
+            self._show_memory()
             return True
         if command.kind == "model":
             await self.switch_model(command.argument)

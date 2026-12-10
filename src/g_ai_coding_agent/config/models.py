@@ -54,7 +54,14 @@ class GacaConfig(BaseModel):
     deepseek_api_key: str | None = None
     deepseek_base_url: str | None = "https://api.deepseek.com/v1"
 
-    session_db: Path | None = Field(default=None, description="会话库路径；缺省回落 Settings 默认值。")
+    session_db: Path | None = Field(default=None, description="会话库路径；缺省落在项目状态目录。")
     workspace_dir: Path | None = Field(
-        default=None, description="智能体工作区根目录；缺省回落 Settings 默认值。"
+        default=None, description="智能体工作区根目录；缺省为项目根（即启动目录）。"
+    )
+    state_dir: Path | None = Field(
+        default=None, description="项目状态目录；缺省为 `~/.gaca/projects/<项目 key>/`。"
+    )
+    memory_enabled: bool | None = Field(
+        default=None,
+        description="是否启用两层长期记忆；None 表示未设置，回落默认值。",
     )

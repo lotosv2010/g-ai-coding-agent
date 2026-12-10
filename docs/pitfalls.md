@@ -57,6 +57,29 @@ pwsh -File scripts/setup-sandbox.ps1     # 初始化 Lima 沙盒（后续阶段�
 - 写假模型做离线验证时，`AIMessage` 的 `id` 必须每轮唯一。`add_messages` 按 id 覆盖而非追加，
   固定 id 会让历史里每条 AI 回复都被新回复替换（表现为「状态里只有一条 AI 消息、条数不增长」）。
 
+## 记忆
+
+- `MemoryMiddleware.system_prompt` 走 `str.format`：除 `{agent_memory}` 外的 `{` 必须转义为 `{{`，否则渲染时 `KeyError`。
+- 要替换内置 `MemoryMiddleware`，自定义类必须让 `name` 返回 `"MemoryMiddleware"`；并且要**同时**传
+  `memory=sources`，否则自定义中间件落不到 prompt-caching 之后的尾部槽位。
+- `_format_agent_memory` / `_strip_html_comments` / `MemoryState` 是 deepagents 私有 API；版本锁 `<0.8`，升级前逐条核对。
+- `memory_contents` 是按 thread 缓存的私有 state：`/model` 重建不重读，`/new` 或重启才重读。
+  会话内改完 `MEMORY.md` 当轮看不到新内容，属预期行为。
+- 记忆文件必须 UTF-8；UTF-8 BOM 在格式化时剥离，非 UTF-8 由 `before_agent` 包装降级为「本轮无记忆」。
+- HTML 注释不会进入模型，模板里的作者说明是安全的（代码块与行内代码里的 `<!--` 例外，按字面保留）。
+- 记忆经 `CompositeBackend` 提供：虚拟根 `/` 是工作区，`/memory/`、`/global-memory/` 是路由到宿主目录的虚拟目录。
+  上游 `CompositeBackend.ls("/")` 会把每个路由前缀当成根下的一项，智能体因此以为工作区里真有 `memory/`、
+  `global-memory/` 两个目录；`assembly._WorkspaceBackend` 覆写 `ls`/`als`，在根路径只列默认后端，路由本身
+  仍按虚拟路径可读写。`glob` / `grep` 不受影响，仍会扫到笔记内容。
+- `CompositeBackend.routes` 的键必须带结尾 `/`；前缀匹配按最长路由优先，非路由路径落到 `default`。
+- 记忆与权限只在 `backend is None`（默认装配）时叠加；显式传 backend 的调用方拿不到 `/memory/` 路由。
+- `remember` 直写宿主文件、绕过 backend 权限；因此它固定绑到**项目**记忆目录，不提供写全局层的入口。
+- 全局 `SOUL.md` 只读靠 `FilesystemPermission(deny, paths=["/global-memory/SOUL.md"])`，必须写**精确文件名**；
+  写成通配符会触发上一条「拦掉所有目录删除」。同理，权限路径必须落在某个路由前缀内（P4 沙盒约束）。
+- 状态与记忆都在 `~/.gaca/projects/<key>/` 下，清理工作区不会丢；反过来清理项目状态目录才会丢历史。
+  `project_key` 不做连续 `-` 折叠，形如 `D--github-g-ai-coding-agent`；不同路径清洗后可能撞名并共享状态目录。
+- 笔记按**本地日期**命名；REPL 跨零点后 `/new`，注入的笔记路径可能过期，但 `remember` 始终按真实日期写入。
+
 ## fastmcp / MCP
 
 - 第三方托管 MCP 需要 `fastmcp.Client(transport, mode="legacy")`，否则会卡在协议协商。
@@ -81,3 +104,7 @@ pwsh -File scripts/setup-sandbox.ps1     # 初始化 Lima 沙盒（后续阶段�
 - Windows 上 `os.chmod(0o600)` 只影响只读位，配置文件权限保护实际只在 POSIX 生效。
 - `Settings` 未配置 `env_file`，仓库根的 `.env` **不会被读取**（`docs/specs/005-cli-and-config.md` 亦如此说明）。
   不要依赖 `.env`；配置走 `GAI_*` 环境变量或 `~/.gaca/config.json` / `.gaca/config.json`。
+- 项目级配置跟随**项目根**（`set_project_root()`），不是 `Path.cwd()`；`get_settings()` 有 `lru_cache`，
+  改变项目根后必须 `cache_clear()`，否则仍读到上一个项目的配置。
+- `gaca migrate` 在 Windows 上若 `sessions.db` 被另一个进程/终端占用，`Path.replace` 会抛
+  `PermissionError`；此时只提示关闭其他 `gaca` 再试，绝不删除源库。迁移是显式命令，不在启动时自动执行。

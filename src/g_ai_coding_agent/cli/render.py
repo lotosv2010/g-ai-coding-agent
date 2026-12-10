@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
+
+if TYPE_CHECKING:
+    from g_ai_coding_agent.agents import MemoryStatus
 
 #: 主输出（stdout）；提示语也用同一个 Console，保证顺序。
 console = Console()
@@ -16,14 +22,34 @@ console = Console()
 error_console = Console(stderr=True)
 
 
-def print_banner(model_label: str, *, session: str | None = None) -> None:
-    """启动时的欢迎面板；`session` 为会话 id 时附在副标题上。"""
+def print_banner(
+    model_label: str,
+    *,
+    session: str | None = None,
+    workspace: Path | None = None,
+    state: Path | None = None,
+) -> None:
+    """启动时的欢迎面板；`session` 为会话 id 时附在副标题上。
+
+    `workspace` / `state` 给出真实路径，避免用户分不清「从哪个目录启动、
+    状态落在哪里」。
+    """
     subtitle = model_label if not session else f"{model_label} · 会话 {session}"
+    lines = [
+        "[bold]输入问题开始对话[/]",
+        (
+            "[dim]斜杠命令：/model 切换模型 · /new 新会话 · /sessions 历史会话"
+            " · /help 帮助 · /exit 退出[/]"
+        ),
+    ]
+    if workspace is not None:
+        hint = "" if workspace.exists() else "（首次写入时创建）"
+        lines.append(f"[dim]工作区：{workspace}{hint}[/]")
+    if state is not None:
+        lines.append(f"[dim]状态目录：{state}[/]")
     console.print(
         Panel(
-            "[bold]输入问题开始对话[/]\n"
-            "[dim]斜杠命令：/model 切换模型 · /new 新会话 · /sessions 历史会话"
-            " · /help 帮助 · /exit 退出[/]",
+            "\n".join(lines),
             title="gaca",
             subtitle=subtitle,
             border_style="cyan",
@@ -98,6 +124,54 @@ def print_incomplete_turn() -> None:
 def print_session_persist_hint(detail: str) -> None:
     """降级到内存 checkpointer 时提示会话不会跨进程保存。"""
     print_info(f"会话不会跨进程保存（{detail}），退出即丢失。")
+
+
+def print_memory_status(
+    rows: Sequence[MemoryStatus],
+    *,
+    project_memory: Path,
+    global_memory: Path,
+    enabled: bool,
+) -> None:
+    """`/memory`：两层记忆文件的字符数、预算与截断状态。"""
+    if not enabled:
+        print_info("长期记忆已关闭（GAI_MEMORY_ENABLED=false）。")
+        return
+    if not rows:
+        print_info("没有可注入的记忆文件。")
+        return
+
+    table = Table(title="长期记忆（全局 / 项目）", box=None, padding=(0, 2))
+    table.add_column("文件", style="cyan", no_wrap=True)
+    table.add_column("字符", justify="right")
+    table.add_column("预算", justify="right", style="dim")
+    table.add_column("状态")
+    for row in rows:
+        if not row.exists:
+            state = Text("未创建", style="dim")
+            chars = "-"
+        elif row.truncated:
+            state = Text("截断", style="yellow")
+            chars = str(row.chars)
+        else:
+            state = Text("正常", style="green")
+            chars = str(row.chars)
+        name = row.path.rsplit("/", 1)[-1]
+        table.add_row(f"{row.label}  {name}", chars, str(row.limit), state)
+    console.print(table)
+    console.print(
+        Text(
+            f"全局记忆：{global_memory}",
+            style="dim",
+        )
+    )
+    console.print(
+        Text(
+            f"项目记忆：{project_memory} · 本会话使用启动时的快照，"
+            "/new 或重启后重读",
+            style="dim",
+        )
+    )
 
 
 def format_local_time(iso_utc: str) -> str:

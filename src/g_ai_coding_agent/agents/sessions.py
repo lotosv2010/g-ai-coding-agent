@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -21,6 +21,8 @@ from langchain_core.utils.uuid import uuid7
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+
+from g_ai_coding_agent.config import resolve_session_db
 
 __all__ = [
     "CheckpointerHandle",
@@ -60,20 +62,15 @@ def new_thread_id() -> str:
     return str(uuid7())
 
 
-def resolve_db_path(raw: Path) -> Path | None:
-    """把配置里的 `GAI_SESSION_DB` 解析成绝对路径；`:memory:` 返回 None。
+def resolve_db_path(
+    raw: Path | None, *, state_dir: Path, project_root: Path
+) -> Path | None:
+    """解析会话库：缺省落在项目状态目录，相对路径按项目根，`:memory:` 走内存库。
 
-    相对路径按**当前工作目录**解析——不同目录启动即不同库，这一点写进规格。
+    规则集中在 `config.layout.resolve_session_db`，这里只保留一个名字以兼容旧调用点；
+    新代码应直接用 `RuntimePaths.session_db`。
     """
-    text = str(raw).strip()
-    if text in {":memory:", "memory:"}:
-        return None
-    path = Path(text)
-    if not path.is_absolute():
-        path = Path.cwd() / path
-    path = path.resolve()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return path
+    return resolve_session_db(raw, state_dir=state_dir, project_root=project_root)
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,7 +105,7 @@ class SessionStore:
 
     @classmethod
     @asynccontextmanager
-    async def open(cls, db_path: Path | None) -> AsyncIterator[SessionStore]:
+    async def open(cls, db_path: Path | None) -> AsyncGenerator[SessionStore]:
         """打开元数据表；`db_path` 为 None（`:memory:` 配置）时用进程内内存库。"""
         conn = await aiosqlite.connect(":memory:" if db_path is None else str(db_path))
         try:
@@ -176,7 +173,7 @@ def _to_meta(row: Any) -> SessionMeta:
 
 
 @asynccontextmanager
-async def open_checkpointer(db_path: Path | None) -> AsyncIterator[CheckpointerHandle]:
+async def open_checkpointer(db_path: Path | None) -> AsyncGenerator[CheckpointerHandle]:
     """打开 SQLite checkpointer；打不开时降级到内存，不阻断会话。
 
     打开失败（缺 sqlite 支持、目录不可写等）只在启动阶段处理，调用方内部的

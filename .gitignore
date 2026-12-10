@@ -20,7 +20,6 @@ dist/
 
 # ── 运行时产物：workspace 只保留骨架文件 ──
 workspace/*
-!workspace/.gitkeep
 !workspace/README.md
 
 # ── 沙盒与部署临时产物 ──
@@ -35,5 +34,6 @@ CLAUDE.local.md
 
 # ── 编辑器 ──
 .idea/
-.vscode/
+.vscode/*
+!.vscode/launch.json
 .DS_Store

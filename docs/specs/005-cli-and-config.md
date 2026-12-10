@@ -12,10 +12,16 @@
 | `gaca` | 未配置时先走向导；已配置时自动续接最近一次会话进入 REPL |
 | `gaca --new` | 同上，但忽略最近一次会话，直接开新会话 |
 | `gaca --model <别名或 provider:model>` | 以指定模型进入 REPL |
+| `gaca --workspace <目录>` / `-w` | 把该目录作为项目根与工作区（不再追加 `workspace/`）；缺省工作区就是启动目录 |
 | `gaca --trace` | 开启 LangChain 调用追踪（`langchain_core` 回调打点）进入 REPL |
 | `gaca init` | 编辑用户级配置：已配置时进入编辑菜单，未配置时走完整向导 |
 | `gaca init --reset` | 忽略已有配置，从零走完整向导并覆盖 |
+| `gaca migrate` | 把旧版落在工作区里的 `sessions.db` 与 `memory/` 搬到 `~/.gaca`（显式、幂等） |
 | `gaca version` | 打印包版本 |
+
+路径推导（项目根 / 工作区 / 状态目录 / 会话库 / 两层记忆）由 `config/layout.py` 统一完成，
+详见 `docs/specs/009-directory-layout.md`。CLI 在 `_prepare()` 里先 `set_project_root()` 再
+`get_settings.cache_clear()`，保证项目级配置跟随 `--workspace`。
 
 入口在 `cli/main.py`，`[project.scripts]` 的 key 为 `gaca`。
 
@@ -31,6 +37,18 @@
 - 环境变量放在配置文件之前，便于 CI 与临时覆盖；日常配置由向导写入配置文件，不读 `.env`。
 - 字典字段（`models` / `role_models`）跨来源深合并，同名键按优先级取值。
 - 项目级按顶层键覆盖用户级；值为 `null` 视为未设置，不覆盖。
+- 项目级配置文件跟随**项目根**：默认为进程当前目录，`--workspace` 时是该目录，
+  由 `set_project_root()` 决定，不随 `Path.cwd()` 变化。
+
+### 路径相关字段
+
+| 字段 | 环境变量 | 语义 |
+| --- | --- | --- |
+| `workspace_dir` | `GAI_WORKSPACE_DIR` | 工作区根；缺省为项目根（启动目录），配置后按项目根解析（可指向子目录）；`-w` 优先 |
+| `state_dir` | `GAI_STATE_DIR` | 项目状态目录（会话库、项目记忆）；缺省 `~/.gaca/projects/<项目 key>/` |
+| `session_db` | `GAI_SESSION_DB` | 会话库；缺省 `<state_dir>/sessions.db`，相对路径按项目根，`:memory:` 走内存库 |
+
+这三项都可写进配置文件，但日常无需设置，默认值已把系统状态与工作区彻底分开。
 
 ### 配置文件结构
 
@@ -100,6 +118,8 @@
 
 - 输入文本 → 经 `agents.build_agent()` 装配的图 `astream`，用 `stream_mode=["messages", "tools"]`
   同时渲染模型流式输出与工具调用提示；历史由 LangGraph checkpointer 持久化，退出后可续接。
+- 启动时打印欢迎面板：当前模型、会话 id、**工作区真实路径**与**状态目录**，
+  避免「从哪个目录启动、状态落在哪里」的歧义。
 - 启动时自动续接 `updated_at` 最新的会话（以 checkpointer 里确有检查点为准）；上次若在生成中途被杀，
   先续接未完成的那一轮。`--new` 跳过续接。
 - 请求失败时**不终止会话**，下一轮从本轮开始前的检查点分叉，失败那轮不进入后续上下文。
@@ -111,6 +131,7 @@
 | `/model <名称>` | 重新 `build_agent(name)` 切换模型；复用同一 checkpointer 连接，`thread_id` 与历史保留 |
 | `/new` | 新建会话（`uuid7` 作 thread id），当前会话保留，可稍后用 `/sessions` 切回 |
 | `/sessions` | 按最近使用排序列出历史会话并切换；非 TTY 下退化为编号输入 |
+| `/memory` | 列出两层记忆文件的字符数、预算与截断状态，并给出全局 / 项目记忆目录 |
 | `/help` | 显示帮助 |
 | `/exit`、`/quit` | 退出 |
 
@@ -122,8 +143,8 @@
 ## 相关文件
 
 ```
-config/{__init__,paths,models,store,settings}.py
+config/{__init__,paths,layout,models,store,settings}.py
 llm/__init__.py
-agents/{assembly,sessions,__init__}.py
-cli/{main,wizard,repl,commands,render,select,trace}.py
+agents/{assembly,sessions,memory,__init__}.py
+cli/{main,wizard,repl,commands,render,select,trace,migrate}.py
 ```

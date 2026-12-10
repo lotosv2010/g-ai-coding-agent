@@ -35,13 +35,19 @@
 ### 组成
 
 - **Prompts**：角色、工具使用规范、输出格式约束。
-- **Memory**：多轮会话历史，经 LangGraph checkpointer 落 SQLite（`GAI_SESSION_DB`），见 `docs/specs/006-session-memory.md`。
+- **Memory**：分三层——单次会话的消息历史经 LangGraph checkpointer 落 SQLite（`GAI_SESSION_DB`，
+  默认 `~/.gaca/projects/<项目 key>/sessions.db`，见 `docs/specs/006-session-memory.md`）；
+  跨会话的工作笔记按天落项目状态目录 `memory/notes/`；
+  记忆分全局与项目两层：全局 `~/.gaca/memory/` 放 `SOUL.md` / `USER.md`（跨项目复用），
+  项目状态目录 `memory/` 放 `AGENTS.md` / `TOOLS.md` / `MEMORY.md` / `notes/`，每次启动注入系统提示
+  （见 `docs/specs/008-memory.md`、`docs/specs/009-directory-layout.md`）。
 - **Tools**：单一职责的工具函数，用 `@tool` 装饰，入参用 Pydantic 模型。
 
 ### 能力要求
 
-- 多轮对话：以 LangGraph 图编排，会话状态（消息、工作区文件）经 checkpointer 持久化，`thread_id` 为会话键；
-  可跨进程续接、可切换会话。不用已弃用的 `RunnableWithMessageHistory`，理由见 `docs/specs/006-session-memory.md`。
+- 多轮对话：以 LangGraph 图编排，会话消息与图状态经 checkpointer 持久化，`thread_id` 为会话键；
+  工作区文件是宿主机真实文件（虚拟根 `/`），不再进入图状态；可跨进程续接、可切换会话。
+  不用已弃用的 `RunnableWithMessageHistory`，理由见 `docs/specs/006-session-memory.md`。
 - 多 Agent 协同 / 工作流：基于 LangGraph 编排，子 Agent 的职责与工具集分离。当前只有 deepagents
   自动注入的 `general-purpose` 子 agent 与 `task` 工具，自定义 subagents 尚未接入。
 
@@ -51,7 +57,7 @@
 
 | 工具 | 说明 | 现状 |
 | --- | --- | --- |
-| File | 读写、检索文件 | 已由 deepagents `FilesystemMiddleware` 提供（限定 `workspace/`） |
+| File | 读写、检索文件 | 已由 deepagents `FilesystemMiddleware` 提供（虚拟根 `/` = 工作区，另路由 `/memory/`、`/global-memory/`） |
 | Shell | 执行命令 | 依赖 P4 沙盒，尚未实现 |
 | Perl | 文本处理（正则、批量替换） | 未实现 |
 

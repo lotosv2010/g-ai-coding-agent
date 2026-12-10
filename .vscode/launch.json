@@ -1,0 +1,41 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "gaca REPL（调试）",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "g_ai_coding_agent",
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}",
+      "justMyCode": true
+    },
+    {
+      "name": "gaca REPL（调试 + trace）",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "g_ai_coding_agent",
+      "args": ["--trace"],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}",
+      "justMyCode": true
+    },
+    {
+      "name": "gaca REPL（新会话）",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "g_ai_coding_agent",
+      "args": ["--new", "--model", "deepseek-flash"],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}",
+      "justMyCode": true
+    },
+    {
+      "name": "gaca 附加到 5678",
+      "type": "debugpy",
+      "request": "attach",
+      "connect": { "host": "127.0.0.1", "port": 5678 },
+      "justMyCode": true
+    }
+  ]
+}

@@ -14,7 +14,8 @@
 | 不用 `FileChatMessageHistory` | 弃用 | 位于 `langchain-community`（已 sunset），需额外引入整个包 |
 | 会话键 | `str(uuid7())` | 官方建议；时间有序，`/sessions` 排序与调试都方便 |
 | 后端存储 | `AsyncSqliteSaver`（`langgraph-checkpoint-sqlite`） | 单文件、零外部依赖，与 `GAI_SESSION_DB` 对齐 |
-| Agent 工作区 | `FilesystemBackend`（限定 `workspace/`） | 文件落到宿主机工作区；会话库文件对智能体 deny，见 `007-workspace-filesystem.md` |
+| Agent 工作区 | `CompositeBackend`：默认 `FilesystemBackend` 落工作区，`/memory/`、`/global-memory/` 路由到状态目录 | 系统状态在工作区之外，见 `007-workspace-filesystem.md` 与 `009-directory-layout.md` |
+| 会话库位置 | `<state_dir>/sessions.db`（`~/.gaca/projects/<key>/`） | 不在智能体可写区，清理工作区不丢历史；工作区内的同名文件才需要 deny 兜底 |
 
 ## 装配层 API
 
@@ -32,6 +33,7 @@ def build_agent(
     *,
     checkpointer: BaseCheckpointSaver | None,
     settings: Settings | None = None,
+    paths: RuntimePaths | None = None,  # 为空时按 cwd 推导，见 config/layout.py
     backend: BackendProtocol | None = None,
     store: BaseStore | None = None,
 ) -> AgentBundle: ...
@@ -39,11 +41,14 @@ def build_agent(
 
 - 模型复用 `llm.build_chat_model()`；`ProviderConfigError` 原样上抛（配置类错误与装配错误分开处理）。
 - 其余异常包成 `AgentBuildError`，CLI 打印后退出，不打印堆栈。
-- `backend=None` → 工作区 `FilesystemBackend`（`virtual_mode=True`，限定 `Settings.workspace_dir`，
-  默认 `workspace/`）。`LocalShellBackend` 明确不用：任意命令，违反「不得写入 `workspace/` 以外路径」。
+- `backend=None` → `CompositeBackend(default=FilesystemBackend(paths.workspace_root), routes={"/memory/": …,
+  "/global-memory/": …})`（`virtual_mode=True`）。`LocalShellBackend` 明确不用：任意命令，
+  违反「不得写入工作区以外路径」。
+  记忆与权限只在 `backend is None` 时叠加；显式传入的 backend 原样使用。
   P4 换沙盒时**不能只替换 `backend`**：沙盒后端支持执行，带执行能力的后端叠加默认 deny 权限会抛
   `NotImplementedError`；需改用 `CompositeBackend` 把受保护路径路由到非执行后端，或把权限规则限定在
   路由前缀内，签名可保持不变。详见 `docs/pitfalls.md`。
+- `paths` 由 CLI 一次解析后传入；`/model` 重建 agent 时沿用同一份，避免状态目录漂移。
 - `store=` 是跨会话记忆入口（`StoreBackend` / `CompositeBackend`），本轮固定传 `None`，见「边界」。
 
 ## 会话元数据表
@@ -62,28 +67,31 @@ CREATE TABLE IF NOT EXISTS gaca_sessions (
 CREATE INDEX IF NOT EXISTS idx_gaca_sessions_updated ON gaca_sessions (updated_at DESC);
 ```
 
-- 与 checkpointer 共用同一个 sqlite 文件（`GAI_SESSION_DB`，默认 `workspace/sessions.db`）。
+- 与 checkpointer 共用同一个 sqlite 文件（`GAI_SESSION_DB`，默认 `<state_dir>/sessions.db`，
+  即 `~/.gaca/projects/<key>/sessions.db`）。
 - `SessionStore` 用 `aiosqlite`，与 saver 在同一事件循环；**每次写都显式 `commit`**
   （aiosqlite 默认 legacy 事务模式，不提交表里查不到）。
 - `preview` 只写第一次，保证列表里始终是「第一句话」；`model` 为空的更新不覆盖旧值。
 
 ## 数据库路径
 
-`resolve_db_path(raw)`：
+`config/layout.py::resolve_session_db(raw, *, state_dir, project_root)`：
 
 | 输入 | 结果 |
 | --- | --- |
+| 未设置 | `<state_dir>/sessions.db` |
 | `:memory:` / `memory:` | `None` → 内存 checkpointer + 内存元数据表 |
-| 相对路径 | 按**进程当前目录**解析（不同目录启动 = 不同库） |
+| 相对路径 | 按**项目根**解析（`--workspace` 时即该目录），不随进程 cwd 漂移 |
 | 绝对路径 | 原样；父目录自动创建 |
 
 传给 `AsyncSqliteSaver.from_conn_string` 的是普通路径字符串，不拼 `file:` URI（Windows 反斜杠会坏）。
+`state_dir` 可用 `GAI_STATE_DIR` 覆盖，缺省 `~/.gaca/projects/<项目 key>/`。
 
 ## 生命周期
 
 ```python
-async with open_checkpointer(db_path) as ckpt, SessionStore.open(db_path) as store:
-    bundle = build_agent(model_name, checkpointer=ckpt.saver)
+async with open_checkpointer(paths.session_db) as ckpt, SessionStore.open(paths.session_db) as store:
+    bundle = build_agent(model_name, checkpointer=ckpt.saver, paths=paths)
 ```
 
 - 全 REPL 只开一个 saver，`/model` 重建 agent 时复用同一连接（新建 saver 会泄漏连接、Windows 退出挂起）。
@@ -195,9 +203,10 @@ checkpointer 模式下**可以**回退，语义是「分叉」而非「删除」
 
 ## 边界
 
-- 不写宿主机工作区以外：智能体文件操作被 `virtual_mode` 限定在 `workspace/`；本仓库代码也不产出
-  `workspace/` 以外的文件。
-- 无跨会话记忆：`store=` 未接入，`/sessions` 之间不共享知识。
+- 不写工作区以外路径：智能体文件操作经 `CompositeBackend` 落在工作区、`/memory/`、`/global-memory/`；
+  会话库与记忆本身在 `~/.gaca` 下，不在智能体可写区。仅当 `GAI_SESSION_DB` 被指回工作区时，
+  `_protect_session_db()` 才为该精确文件名补 deny（`-wal` / `-shm` / `-journal` 逐个列，不用通配符）。
+- 无跨会话知识共享：`store=` 未接入，`/sessions` 之间不共享；跨会话的沉淀走文件记忆（见 008）。
 - 不调压缩参数：沿用 deepagents 自带 `SummarizationMiddleware` 默认值。
 - 无 LangSmith 托管：checkpointer / store 全部本地管理。
 - `execute` 工具在本轮不可用（无沙盒），系统提示已明确告知模型不要反复重试。
@@ -210,12 +219,13 @@ checkpointer 模式下**可以**回退，语义是「分叉」而非「删除」
 4. `/model` 切换后历史保留。
 5. 请求失败后会话存活，且失败那轮不进入后续上下文。
 6. 流式输出不重复、不吞字，工具调用提示只出现一次。
-7. 宿主机仅在 `workspace/` 内新增文件（含 `sessions.db*`，后者对智能体不可见）。
+7. 会话库落在 `~/.gaca/projects/<key>/` 或 `GAI_STATE_DIR`，`workspace/` 下不出现 `sessions.db`；
+   清理工作区后重开 `gaca` 仍能 `/sessions` 列出历史。
 
 ## 相关文件
 
 ```
-agents/{assembly,sessions,__init__}.py
-cli/{repl,commands,render,select}.py
-config/settings.py            # session_db
+agents/{assembly,sessions,memory,__init__}.py
+cli/{main,repl,commands,render,select,migrate}.py
+config/{layout,settings,paths}.py   # workspace_root / state_dir / session_db
 ```
