@@ -1,14 +1,17 @@
-"""终端渲染：统一 Console、欢迎面板、错误提示与模型列表。"""
+"""终端渲染：统一 Console、欢迎页、错误提示与模型列表。"""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as pkg_version
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from rich.console import Console
-from rich.panel import Panel
+from rich.spinner import SPINNERS
+from rich.status import Status
 from rich.table import Table
 from rich.text import Text
 
@@ -21,45 +24,84 @@ console = Console()
 #: 错误单独走 stderr，便于脚本区分。
 error_console = Console(stderr=True)
 
+#: 等待指示：逐帧旋转的竖线，字形在行内垂直居中，换帧时文字位置不抖。
+SPINNERS["gaca-spin"] = {"interval": 120, "frames": ["|", "/", "-", "\\"]}
 
-def print_banner(
-    model_label: str,
-    *,
-    session: str | None = None,
-    workspace: Path | None = None,
-    state: Path | None = None,
-) -> None:
-    """启动时的欢迎面板；`session` 为会话 id 时附在副标题上。
+#: 欢迎页左侧图标：纯 ASCII，宽度统一 10 列。
+#: 不能用 `╭─╮│◆` 这类框线字符——它们虽然能编码进 GBK，但旧控制台按双宽渲染，
+#: Rich 却按单宽计算，线条会错位。
+_BANNER_ICON = Text.from_markup(
+    "[cyan] +-------+[/]\n"
+    "[cyan] |[/] [cyan]+---+[/] [cyan]|[/]\n"
+    "[cyan] |[/] [cyan]|[/] [bright_cyan]*[/] [cyan]|[/] [cyan]|[/]\n"
+    "[cyan] |[/] [cyan]+---+[/] [cyan]|[/]\n"
+    "[cyan] +-------+[/]"
+)
 
-    `workspace` / `state` 给出真实路径，避免用户分不清「从哪个目录启动、
-    状态落在哪里」。
-    """
-    subtitle = model_label if not session else f"{model_label} · 会话 {session}"
-    lines = [
-        "[bold]输入问题开始对话[/]",
-        (
-            "[dim]斜杠命令：/model 切换模型 · /new 新会话 · /sessions 历史会话"
-            " · /help 帮助 · /exit 退出[/]"
-        ),
-    ]
+
+def package_version() -> str:
+    """包版本号；未安装（直接跑源码）时退回 `dev`。"""
+    try:
+        return pkg_version("g-ai-coding-agent")
+    except PackageNotFoundError:
+        return "dev"
+
+
+def print_banner(model_label: str, *, workspace: Path | None = None) -> None:
+    """启动时的欢迎页：左侧图标，右侧三行——版本、模型、工作区。"""
+    info = Text()
+    info.append("gaca", style="bold cyan")
+    info.append(f" v{package_version()}", style="dim")
+    info.append("\n")
+    info.append(model_label, style="bold")
+    info.append(" · API Usage Billing", style="dim")
     if workspace is not None:
-        hint = "" if workspace.exists() else "（首次写入时创建）"
-        lines.append(f"[dim]工作区：{workspace}{hint}[/]")
-    if state is not None:
-        lines.append(f"[dim]状态目录：{state}[/]")
-    console.print(
-        Panel(
-            "\n".join(lines),
-            title="gaca",
-            subtitle=subtitle,
-            border_style="cyan",
-            padding=(0, 2),
-        )
-    )
+        info.append("\n")
+        info.append(str(workspace), style="dim")
+
+    grid = Table.grid(padding=(0, 2))
+    grid.add_column(no_wrap=True, vertical="middle")
+    grid.add_column(overflow="fold", vertical="middle")
+    grid.add_row(_BANNER_ICON, Text.assemble("\n", info, "\n"))
+
+    console.print()
+    console.print(grid)
+    console.print()
 
 
 def print_info(message: str) -> None:
     console.print(message, style="dim")
+
+
+class Spinner:
+    """终端忙碌指示：旋转的线条 + 文案，只在交互终端显示。
+
+    可反复 start/stop：打印文字前先 stop，避免与 Live 刷新抢同一行。
+    """
+
+    def __init__(self) -> None:
+        self._status: Status | None = None
+
+    def start(self, text: str) -> None:
+        if not console.is_terminal:
+            return
+        renderable = Text(text, style="red")
+        if self._status is not None:
+            self._status.update(renderable)
+            return
+        self._status = Status(
+            renderable,
+            console=console,
+            spinner="gaca-spin",
+            spinner_style="bold red",
+        )
+        self._status.start()
+
+    def stop(self) -> None:
+        if self._status is None:
+            return
+        self._status.stop()
+        self._status = None
 
 
 def print_error(message: str) -> None:

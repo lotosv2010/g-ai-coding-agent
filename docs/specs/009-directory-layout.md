@@ -163,9 +163,9 @@ def resolve_runtime_paths(*, settings: Settings, workspace_arg: Path | None) -> 
 1. 仓库根 `gaca`：banner 显示工作区（即启动目录）与状态目录 `~/.gaca/projects/<key>/`；
    智能体新建的文件直接落在启动目录或其子目录，不再多一层 `workspace/`；
    `sessions.db`、项目 `memory/` 落在状态目录，`~/.gaca/memory/{SOUL,USER}.md` 生成。
-2. `/memory` 分「全局 / 项目」两组；`/new`、重启后 `/sessions` 仍能续接。
+2. `/memory` 分「全局 / 项目」两组；`/new`、重启后 `/resume` 仍能续接。
 3. 说「记住：…」写入项目 `notes/YYYY-MM-DD.md`；`edit_file /global-memory/USER.md` 成功，
    `/global-memory/SOUL.md` 被拒。
 4. `gaca -w <dir>`：banner 与写入路径均为 `<dir>`；状态目录按 `<dir>` 派生。
-5. `gaca migrate` 搬完旧会话库与记忆，`/sessions` 可见迁移前会话；重复执行提示无需迁移。
+5. `gaca migrate` 搬完旧会话库与记忆，`/resume` 可见迁移前会话；重复执行提示无需迁移。
 6. `GAI_SESSION_DB=:memory:` 走内存库；`GAI_STATE_DIR` 覆盖状态根。

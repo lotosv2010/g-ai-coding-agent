@@ -77,8 +77,7 @@ uv tool uninstall g-ai-coding-agent
 ## 5. 运行
 
 ```powershell
-uv run gaca                       # 续接最近一次会话
-uv run gaca --new                 # 开新会话
+uv run gaca                       # 启动即开新会话；接回历史用 /resume
 uv run gaca --model <别名>         # 别名（GAI_MODELS）、裸模型名或 provider:model
 uv run gaca --trace               # 逐步打印工具调用与结果
 uv run gaca -w D:\path\to\project # 把该目录本身作为工作区
@@ -98,8 +97,8 @@ uv run gaca -w D:\path\to\project # 把该目录本身作为工作区
 状态目录。旧版留在 `workspace/` 里的 `sessions.db` 与 `memory/` 用 `uv run gaca migrate` 迁移
 （显式执行、幂等，Windows 下若库被占用会提示先关掉其他 `gaca`）。
 
-会话内命令：`/model`（查看/切换）、`/new`、`/sessions`、`/memory`、`/help`、`/exit`。
-`GAI_MEMORY_ENABLED=false` 关闭长期记忆。
+会话内命令：输入 `/` 弹出命令菜单；`/model`（方向键选择或 `/model <名称>` 直接切换）、`/new`、`/resume`、`/memory`、`/help`、`/exit`。
+等待模型或执行工具时终端有 spinner 提示。
 
 ## 6. 断点调试
 
@@ -109,9 +108,9 @@ uv run gaca -w D:\path\to\project # 把该目录本身作为工作区
 
 | 配置 | 用途 |
 | --- | --- |
-| `gaca REPL（调试）` | 默认启动，续接最近会话 |
+| `gaca REPL（调试）` | 默认启动，开新会话 |
 | `gaca REPL（调试 + trace）` | 带 `--trace` |
-| `gaca REPL（新会话）` | `--new --model deepseek-flash`；模型名仅为示例，可改成你配置里的任意别名 |
+| `gaca REPL（指定模型）` | `--model deepseek-flash`；模型名仅为示例，可改成你配置里的任意别名 |
 | `gaca 附加到 5678` | attach 到已运行的 debugpy 监听端口 |
 
 - 在 `cli/repl.py` 的 `run_repl` 或 `agents/assembly.py` 打断点，输入一句话即命中。
@@ -142,7 +141,7 @@ uv run python -c "import pdb,sys; sys.argv=['gaca']; from g_ai_coding_agent.cli.
 
 - `--trace`：项目自研渲染（`cli/trace.py`，前缀 `AGENT【调用工具】` / `AGENT【工具结果】` /
   `AGENT【工具错误】`），**与 LangSmith 无关**，不需要 `LANGCHAIN_*` 环境变量。
-- `/sessions`、`/memory`、`/model` 在 REPL 里直接看状态。
+- `/resume`、`/memory`、`/model` 在 REPL 里直接看状态。
 - 直接查库：`sqlite3 ~/.gaca/projects/<key>/sessions.db`（Windows 上路径按实际用户名展开）。
 
 ## 7. 排错速查

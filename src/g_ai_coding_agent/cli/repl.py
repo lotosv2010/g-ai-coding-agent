@@ -8,11 +8,9 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from langchain_core.messages import AIMessageChunk, HumanMessage
-from langchain_core.runnables import RunnableConfig
-from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from g_ai_coding_agent.agents import (
     AgentBuildError,
@@ -27,8 +25,10 @@ from g_ai_coding_agent.agents import (
 from g_ai_coding_agent.config import RuntimePaths, Settings, get_settings
 from g_ai_coding_agent.llm import ProviderConfigError, available_models
 
-from .commands import HELP_TEXT, parse_command
+from .commands import COMMANDS, HELP_TEXT, CommandSpec, parse_command
+from .prompt import read_line
 from .render import (
+    Spinner,
     console,
     format_local_time,
     print_banner,
@@ -45,6 +45,10 @@ from .render import (
 from .select import Choice, select
 from .trace import TraceRenderer, print_user_input
 
+if TYPE_CHECKING:
+    from langchain_core.runnables import RunnableConfig
+    from langgraph.checkpoint.base import BaseCheckpointSaver
+
 #: `pending_redo` 的特殊值：本轮之前没有任何检查点（首轮就失败），回退方式是删掉整个 thread。
 _REDO_EMPTY = "empty"
 
@@ -56,20 +60,25 @@ async def run_repl(
     model_name: str | None = None,
     *,
     paths: RuntimePaths,
-    start_new: bool = False,
     trace: bool = False,
+    spinner: Spinner | None = None,
 ) -> None:
     """进入交互循环；`model_name` 可为别名、`provider:model` 或 None。
 
     `paths` 由 CLI 一次解析后传入（工作区、状态目录、会话库、两层记忆），
     `/model` 重建智能体时沿用同一份，不会重新按 cwd 推导。
     `trace` 为真时逐步打印模型推理、工具调用与结果（见 `cli/trace.py`）。
+    `spinner` 由 CLI 在导入本模块前启动，装配完成后由这里停掉。
     """
     settings = get_settings()
     db_path = paths.session_db
+    spinner = spinner or Spinner()
 
     # 全 REPL 只开一个 saver：/model 重建 agent 时复用同一连接。
     async with open_checkpointer(db_path) as ckpt, SessionStore.open(db_path) as store:
+        spinner.start("Loading agent…")
+        error: str | None = None
+        hint_init = False
         try:
             bundle = build_agent(
                 model_name,
@@ -78,11 +87,16 @@ async def run_repl(
                 paths=paths,
             )
         except ProviderConfigError as exc:
-            print_error(str(exc))
-            print_info("运行 `gaca init` 重新配置后重试。")
-            return
+            error, hint_init = str(exc), True
         except AgentBuildError as exc:
-            print_error(str(exc))
+            error = str(exc)
+        finally:
+            spinner.stop()
+
+        if error is not None:
+            print_error(error)
+            if hint_init:
+                print_info("运行 `gaca init` 重新配置后重试。")
             return
 
         if not ckpt.persistent:
@@ -94,9 +108,10 @@ async def run_repl(
             saver=ckpt.saver,
             settings=settings,
             paths=paths,
+            spinner=spinner,
             trace=trace,
         )
-        await session.start(model_name, start_new=start_new)
+        await session.start(model_name)
         await session.loop()
 
 
@@ -143,6 +158,7 @@ class _Session:
         saver: BaseCheckpointSaver,
         settings: Settings,
         paths: RuntimePaths,
+        spinner: Spinner,
         trace: bool = False,
     ) -> None:
         self.bundle = bundle
@@ -150,6 +166,7 @@ class _Session:
         self.saver = saver
         self.settings = settings
         self.paths = paths
+        self.spinner = spinner
         self.trace = trace
         self.thread_id = ""
         self.model_name: str | None = None
@@ -159,34 +176,12 @@ class _Session:
     # ---------- 启动与切换 ----------
 
     def _print_banner(self) -> None:
-        print_banner(
-            self.bundle.label,
-            session=self.thread_id[:8],
-            workspace=self.paths.workspace_root,
-            state=self.paths.state_dir,
-        )
+        print_banner(self.bundle.label, workspace=self.paths.workspace_root)
 
-    async def start(self, model_name: str | None, *, start_new: bool) -> None:
+    async def start(self, model_name: str | None) -> None:
+        """启动一律开新会话；要接回历史会话用 `/resume` 显式选择。"""
         self.model_name = model_name
-        thread_id = None if start_new else await self._resume_thread()
-        if thread_id is None:
-            await self.new_session()
-            return
-        meta = await self.store.get(thread_id)
-        if meta is None:
-            await self._activate(thread_id)
-            return
-        await self._activate(thread_id, meta=meta)
-
-    async def _resume_thread(self) -> str | None:
-        """找最近一次会话；元数据在但 checkpoint 被清掉时按新会话处理。"""
-        meta = await self.store.latest()
-        if meta is None:
-            return None
-        config: RunnableConfig = {"configurable": {"thread_id": meta.thread_id}}
-        if await self.saver.aget_tuple(config) is None:
-            return None
-        return meta.thread_id
+        await self.new_session()
 
     async def new_session(self) -> None:
         self.thread_id = new_thread_id()
@@ -194,7 +189,8 @@ class _Session:
         await self.store.touch(self.thread_id, model=self.bundle.label)
         self._print_banner()
 
-    async def switch_session(self) -> None:
+    async def resume_session(self) -> None:
+        """`/resume`：列出历史会话，方向键选择后切换。"""
         metas = await self.store.list()
         if not metas:
             print_info("还没有历史会话。")
@@ -210,7 +206,7 @@ class _Session:
             for meta in metas
         ]
         default = next((i for i, meta in enumerate(metas) if meta.thread_id == self.thread_id), 0)
-        index = select("切换会话", choices, default=default)
+        index = select("恢复会话", choices, default=default)
         if index is None:
             return
         await self._activate(metas[index].thread_id, meta=metas[index])
@@ -237,9 +233,42 @@ class _Session:
             )
 
     async def switch_model(self, name: str | None) -> None:
+        """`/model`：不带参数时方向键选择，带参数时按名称直接切换。"""
         if not name:
-            print_models(available_models(), self.model_name or self.bundle.label)
+            await self._pick_model()
             return
+        await self._apply_model(name)
+
+    async def _pick_model(self) -> None:
+        models = available_models()
+        if not models:
+            print_models(models, self.bundle.label)
+            return
+        aliases = sorted(models)
+        current = self._current_alias(models)
+        choices = [
+            Choice(
+                alias,
+                models[alias] + ("  （当前）" if alias == current else ""),
+            )
+            for alias in aliases
+        ]
+        default = aliases.index(current) if current in aliases else 0
+        index = select("选择模型", choices, default=default)
+        if index is None or aliases[index] == current:
+            return
+        await self._apply_model(aliases[index])
+
+    def _current_alias(self, models: dict[str, str]) -> str | None:
+        """当前模型对应的别名：`/model` 时把光标停在它上面。"""
+        if self.model_name in models:
+            return self.model_name
+        for alias, target in models.items():
+            if target == self.bundle.label or self.bundle.label.endswith(f":{target}"):
+                return alias
+        return None
+
+    async def _apply_model(self, name: str) -> None:
         try:
             bundle = build_agent(
                 name,
@@ -270,20 +299,31 @@ class _Session:
     async def loop(self) -> None:
         while True:
             try:
-                # 提示符只用 ASCII：Windows 旧版控制台按 GBK 编码，特殊符号会报错。
-                line = console.input("[bold cyan]> [/]").strip()
+                # 输入行在交互终端下接管按键做命令补全；非交互时退回普通 input。
+                line = read_line(COMMANDS).strip()
             except (EOFError, KeyboardInterrupt):
                 console.print()
                 break
             if not line:
                 continue
+            if line == "/":
+                spec = self._pick_command()
+                if spec is None:
+                    continue
+                line = spec.usage.split(" ", 1)[0]
             if line.startswith("/"):
                 if not await self._run_command(line):
                     break
                 continue
             await self.ask(line)
 
-        console.print("[dim]再见。[/]")
+        console.print("[dim]Goodbye.[/]")
+
+    def _pick_command(self) -> CommandSpec | None:
+        """输入 `/` 时列出全部命令；返回选中的定义，Esc 返回 None。"""
+        choices = [Choice(spec.usage, spec.summary) for spec in COMMANDS]
+        index = select("可用命令", choices)
+        return None if index is None else COMMANDS[index]
 
     async def _run_command(self, line: str) -> bool:
         """返回 False 表示退出 REPL。"""
@@ -296,8 +336,8 @@ class _Session:
         if command.kind == "new":
             await self.new_session()
             return True
-        if command.kind == "sessions":
-            await self.switch_session()
+        if command.kind == "resume":
+            await self.resume_session()
             return True
         if command.kind == "memory":
             self._show_memory()
@@ -368,6 +408,10 @@ class _Session:
         trace = TraceRenderer() if self.trace else None
         printer = None if trace is not None else _Printer()
         tool_names: dict[str, str] = {}
+        # trace 模式本身一直在输出，再叠一个 spinner 只会互相打架。
+        busy = None if trace is not None else self.spinner
+        if busy is not None:
+            busy.start("boondoggling")
         # 多模式时每项是 (mode, payload)；模型的类型存根没覆盖这个重载，显式标注。
         stream = cast(
             "AsyncIterator[tuple[str, Any]]",
@@ -379,19 +423,34 @@ class _Session:
                 durability="sync",
             ),
         )
-        async for mode, payload in stream:
-            if mode == "messages":
-                chunk, meta = payload
-                if trace is not None:
-                    if _is_main_model_chunk(chunk, meta):
-                        trace.on_model_chunk(chunk, meta)
-                elif printer is not None:
-                    printer.feed(chunk, meta)
-            elif mode == "tools":
-                if trace is not None:
-                    trace.on_tool_event(payload)
-                else:
-                    _handle_tool_event(payload, tool_names)
+        try:
+            async for mode, payload in stream:
+                if mode == "messages":
+                    chunk, meta = payload
+                    if trace is not None:
+                        if _is_main_model_chunk(chunk, meta):
+                            trace.on_model_chunk(chunk, meta)
+                    elif printer is not None:
+                        # 第一个 token 到达即停掉等待指示，让文字从行首开始。
+                        if (
+                            busy is not None
+                            and _is_main_model_chunk(chunk, meta)
+                            and _chunk_text(chunk)
+                        ):
+                            busy.stop()
+                        printer.feed(chunk, meta)
+                elif mode == "tools":
+                    if trace is not None:
+                        trace.on_tool_event(payload)
+                    else:
+                        if busy is not None:
+                            busy.stop()
+                        _handle_tool_event(payload, tool_names)
+                        if busy is not None:
+                            busy.start(_busy_text(payload))
+        finally:
+            if busy is not None:
+                busy.stop()
         if trace is not None:
             trace.finish()
 
@@ -451,6 +510,13 @@ def _chunk_text(chunk: Any) -> str:
         elif isinstance(block, dict) and block.get("type") in {"text", "text_delta"}:
             parts.append(str(block.get("text", "")))
     return "".join(parts)
+
+
+def _busy_text(payload: Any) -> str:
+    """工具事件之后该显示的等待提示：工具开始时点名，其余回到等模型。"""
+    if isinstance(payload, dict) and payload.get("event") == "tool-started":
+        return f"running {payload.get('tool_name') or 'tool'}"
+    return "boondoggling"
 
 
 def _handle_tool_event(payload: Any, names: dict[str, str]) -> None:

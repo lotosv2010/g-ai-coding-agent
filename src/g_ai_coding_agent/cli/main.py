@@ -1,10 +1,9 @@
 """CLI 入口 `gaca`：无子命令时进入交互式会话。
 
-- `gaca`：首次运行自动走向导，之后直接进 REPL
+- `gaca`：首次运行自动走向导，之后直接进 REPL（总是新会话，`/resume` 接回历史）
 - `gaca init`：重新配置（覆盖用户级 `~/.gaca/config.json`）
 - `gaca --model <别名或 provider:model>`：以指定模型启动
 - `gaca -w <目录>`：把该目录作为工作区（默认就是启动目录）
-- `gaca --new`：忽略最近一次会话，开新会话
 - `gaca --trace`：逐步打印智能体的工作过程（步骤、工具调用与结果）
 - `gaca migrate`：把旧版落在工作区里的会话库与记忆搬到 `~/.gaca`
 - `gaca version`：打印版本号
@@ -29,8 +28,7 @@ from g_ai_coding_agent.config import (
 )
 
 from .migrate import run_migrate
-from .render import print_error
-from .repl import run_repl
+from .render import Spinner, package_version, print_error
 from .wizard import run_wizard
 
 #: Typer 的 context_settings 不向子命令下传，每个 `@app.command` 都要单独带上。
@@ -45,15 +43,9 @@ app = typer.Typer(
 )
 
 
-def _package_version() -> str:
-    from importlib.metadata import version as pkg_version
-
-    return pkg_version("g-ai-coding-agent")
-
-
 def _print_version(value: bool) -> None:
     if value:
-        typer.echo(_package_version())
+        typer.echo(package_version())
         raise typer.Exit()
 
 
@@ -89,11 +81,6 @@ def main(
         dir_okay=True,
         resolve_path=False,
     ),
-    new: bool = typer.Option(
-        False,
-        "--new",
-        help="不续接最近一次会话，直接开新会话。",
-    ),
     trace: bool = typer.Option(
         False,
         "--trace",
@@ -123,7 +110,16 @@ def main(
     if not configured and run_wizard() is None:
         _fail("尚未完成配置，无法启动会话。")
 
-    asyncio.run(run_repl(model, paths=paths, start_new=new, trace=trace))
+    # REPL 及其依赖（deepagents、供应商 SDK）导入要数秒：先起等待指示再导入，
+    # 否则这段时间终端完全没反馈。
+    spinner = Spinner()
+    spinner.start("Loading agent…")
+    try:
+        from .repl import run_repl
+
+        asyncio.run(run_repl(model, paths=paths, trace=trace, spinner=spinner))
+    finally:
+        spinner.stop()
 
 
 @app.command("init", context_settings=HELP_OPTS)
@@ -155,7 +151,7 @@ def migrate_command(
 @app.command(context_settings=HELP_OPTS)
 def version() -> None:
     """打印版本号。"""
-    typer.echo(_package_version())
+    typer.echo(package_version())
 
 
 def _fail(message: str) -> NoReturn:

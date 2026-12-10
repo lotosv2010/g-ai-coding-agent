@@ -9,8 +9,7 @@
 
 | 命令 | 行为 |
 | --- | --- |
-| `gaca` | 未配置时先走向导；已配置时自动续接最近一次会话进入 REPL |
-| `gaca --new` | 同上，但忽略最近一次会话，直接开新会话 |
+| `gaca` | 未配置时先走向导；已配置时开新会话进入 REPL（接回历史用 `/resume`） |
 | `gaca --model <别名或 provider:model>` | 以指定模型进入 REPL |
 | `gaca --workspace <目录>` / `-w` | 把该目录作为项目根与工作区（不再追加 `workspace/`）；缺省工作区就是启动目录 |
 | `gaca --trace` | 开启 LangChain 调用追踪（`langchain_core` 回调打点）进入 REPL |
@@ -120,17 +119,19 @@
   同时渲染模型流式输出与工具调用提示；历史由 LangGraph checkpointer 持久化，退出后可续接。
 - 启动时打印欢迎面板：当前模型、会话 id、**工作区真实路径**与**状态目录**，
   避免「从哪个目录启动、状态落在哪里」的歧义。
-- 启动时自动续接 `updated_at` 最新的会话（以 checkpointer 里确有检查点为准）；上次若在生成中途被杀，
-  先续接未完成的那一轮。`--new` 跳过续接。
+- 启动一律开新会话：先从 `available_models()` 解析模型，不经历史会话；接回历史用 `/resume`
+  显式选择。若所选会话上次在生成中途被杀，先续接未完成的那一轮。
+- 启动时先起 spinner 再延迟导入 `cli.repl`（deepagents 与供应商 SDK 导入要数秒）；
+  等待模型回复与执行工具时同样显示 spinner（非 TTY 下自动关闭）。
 - 请求失败时**不终止会话**，下一轮从本轮开始前的检查点分叉，失败那轮不进入后续上下文。
-- 斜杠命令（`cli/commands.py`）：
+- 斜杠命令（`cli/commands.py`）；只输入 `/` 时弹出命令菜单（`cli/select.py`，方向键选择）：
 
 | 命令 | 行为 |
 | --- | --- |
-| `/model` | 列出配置中的模型别名与当前模型 |
-| `/model <名称>` | 重新 `build_agent(name)` 切换模型；复用同一 checkpointer 连接，`thread_id` 与历史保留 |
-| `/new` | 新建会话（`uuid7` 作 thread id），当前会话保留，可稍后用 `/sessions` 切回 |
-| `/sessions` | 按最近使用排序列出历史会话并切换；非 TTY 下退化为编号输入 |
+| `/model` | 方向键在配置中的模型别名间选择，回车切换 |
+| `/model <名称>` | 按名称重新 `build_agent(name)` 切换模型；复用同一 checkpointer 连接，`thread_id` 与历史保留 |
+| `/new` | 新建会话（`uuid7` 作 thread id），当前会话保留，可稍后用 `/resume` 切回 |
+| `/resume` | 按最近使用排序列出历史会话并切换；非 TTY 下退化为编号输入 |
 | `/memory` | 列出两层记忆文件的字符数、预算与截断状态，并给出全局 / 项目记忆目录 |
 | `/help` | 显示帮助 |
 | `/exit`、`/quit` | 退出 |

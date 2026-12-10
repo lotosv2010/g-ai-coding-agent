@@ -6,9 +6,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 #: `none` 表示不是斜杠命令；`unknown` 表示斜杠命令但未识别。
-CommandKind = Literal[
-    "help", "exit", "model", "new", "sessions", "memory", "unknown", "none"
-]
+CommandKind = Literal["help", "exit", "model", "new", "resume", "memory", "unknown", "none"]
 
 
 @dataclass(frozen=True)
@@ -20,6 +18,26 @@ class Command:
     raw: str = ""
 
 
+@dataclass(frozen=True)
+class CommandSpec:
+    """命令表的一行：`/` 菜单与帮助文本共用同一份定义。"""
+
+    name: str
+    usage: str
+    summary: str
+
+
+#: 顺序即 `/` 菜单与 `/help` 的展示顺序。
+COMMANDS: tuple[CommandSpec, ...] = (
+    CommandSpec("/model", "/model [名称]", "选择或切换模型"),
+    CommandSpec("/resume", "/resume", "选择并恢复历史会话"),
+    CommandSpec("/new", "/new", "新建会话（当前会话保留）"),
+    CommandSpec("/memory", "/memory", "查看长期记忆占用与预算"),
+    CommandSpec("/help", "/help", "显示本帮助"),
+    CommandSpec("/exit", "/exit", "退出（/quit 同效）"),
+)
+
+
 def parse_command(line: str) -> Command:
     """解析单行输入。
 
@@ -27,7 +45,7 @@ def parse_command(line: str) -> Command:
     - `/exit`、`/quit` → `exit`
     - `/help` → `help`
     - `/model` → `model`（无参数时 `argument` 为 None）
-    - `/new` → `new`，`/sessions` → `sessions`，`/memory` → `memory`
+    - `/new` → `new`，`/resume` → `resume`，`/memory` → `memory`
     - 其他 `/xxx` → `unknown`，`raw` 保留原输入
     """
     text = line.strip()
@@ -46,18 +64,20 @@ def parse_command(line: str) -> Command:
         return Command("model", argument=argument, raw=text)
     if normalized == "new":
         return Command("new", raw=text)
-    if normalized == "sessions":
-        return Command("sessions", raw=text)
+    if normalized == "resume":
+        return Command("resume", raw=text)
     if normalized == "memory":
         return Command("memory", raw=text)
     return Command("unknown", raw=text)
 
 
-HELP_TEXT = """[bold]可用命令[/]
-  [cyan]/model[/]          列出已配置的模型
-  [cyan]/model <名称>[/]   切换到指定模型（别名或 provider:model）
-  [cyan]/new[/]            新建会话（当前会话保留，可稍后 /sessions 切回）
-  [cyan]/sessions[/]       列出历史会话并切换
-  [cyan]/memory[/]         查看长期记忆文件占用与预算
-  [cyan]/help[/]           显示本帮助
-  [cyan]/exit[/]           退出（/quit 同效）"""
+def help_text() -> str:
+    """按 `COMMANDS` 生成帮助文本，宽度按最长用法对齐。"""
+    width = max(len(spec.usage) for spec in COMMANDS)
+    lines = ["[bold]可用命令[/]"]
+    for spec in COMMANDS:
+        lines.append(f"  [cyan]{spec.usage:<{width}}[/]  {spec.summary}")
+    return "\n".join(lines)
+
+
+HELP_TEXT = help_text()

@@ -103,12 +103,10 @@ async with open_checkpointer(paths.session_db) as ckpt, SessionStore.open(paths.
 
 ## 续接判定
 
-启动（非 `--new`）时：
+启动时一律开新会话（`new_thread_id()`）；只有 `/resume` 显式选择时才走续接：
 
-1. `store.latest()` 取 `updated_at` 最新的会话；无则新建。
-2. **以 `saver.aget_tuple({"configurable": {"thread_id": tid}})` 为准**确认该 thread 真有检查点；
-   元数据残留但 checkpointer 里查不到时按新会话处理。
-3. `aget_state()` 看 `next`：非空说明上次进程在生成中途被杀，先续接（见下）；
+1. `store.list()` 按 `updated_at` 倒序列出会话，`cli/select.py` 选择目标。
+2. `aget_state()` 看 `next`：非空说明该会话上次进程在生成中途被杀，先续接（见下）；
    为空则打印「已恢复会话」一行摘要后进入循环。
 
 ## 中断续接
@@ -177,14 +175,13 @@ checkpointer 模式下**可以**回退，语义是「分叉」而非「删除」
 
 | 命令 | 行为 |
 | --- | --- |
-| `/model` | 列出别名与当前模型 |
-| `/model <名称>` | 重建 agent，**复用同一 saver，`thread_id` 不变** → 历史保留 |
+| `/model` | 方向键在别名间选择（或 `/model <名称>`），重建 agent，**复用同一 saver，`thread_id` 不变** → 历史保留 |
 | `/new` | 新 `uuid7` thread id，`touch` 建档，模型沿用当前 bundle |
-| `/sessions` | 按 `updated_at` 倒序列出，`cli/select.py` 选择；只改 `thread_id`，不重建 agent |
+| `/resume` | 按 `updated_at` 倒序列出，`cli/select.py` 选择；只改 `thread_id`，不重建 agent |
 | `/help` | 帮助 |
 | `/exit`、`/quit` | 退出 |
 
-`gaca --new`：跳过续接，直接开新会话。
+启动一律开新会话；要接回历史只能 `/resume`。
 
 ## 依赖
 
@@ -214,13 +211,13 @@ checkpointer 模式下**可以**回退，语义是「分叉」而非「删除」
 ## 验收标准
 
 1. 同一会话内多轮问答能记住上文。
-2. `/exit` 后重开 `gaca` 自动续接，同一问题仍记得（跨进程持久化）。
-3. `/new` 后新会话不记得，`/sessions` 能选回旧会话。
+2. `/exit` 后重开 `gaca` 默认新会话；`/resume` 选回旧会话后同一问题仍记得（跨进程持久化）。
+3. `/new` 后新会话不记得，`/resume` 能选回旧会话。
 4. `/model` 切换后历史保留。
 5. 请求失败后会话存活，且失败那轮不进入后续上下文。
 6. 流式输出不重复、不吞字，工具调用提示只出现一次。
 7. 会话库落在 `~/.gaca/projects/<key>/` 或 `GAI_STATE_DIR`，`workspace/` 下不出现 `sessions.db`；
-   清理工作区后重开 `gaca` 仍能 `/sessions` 列出历史。
+   清理工作区后重开 `gaca` 仍能 `/resume` 列出历史。
 
 ## 相关文件
 

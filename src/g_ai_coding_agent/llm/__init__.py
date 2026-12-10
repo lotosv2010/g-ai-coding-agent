@@ -6,14 +6,14 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from langchain_anthropic import ChatAnthropic
-from langchain_core.language_models import BaseChatModel
-from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
 
 from g_ai_coding_agent.config import CustomProvider, ProviderName, Settings, get_settings
+
+if TYPE_CHECKING:
+    from langchain_core.language_models import BaseChatModel
 
 __all__ = [
     "PROVIDERS",
@@ -40,6 +40,10 @@ def _require_secret(value: SecretStr | None, env_name: str) -> SecretStr:
 
 
 def _build_openai(settings: Settings, model: str, **kwargs: Any) -> BaseChatModel:
+    # 供应商 SDK 延迟到真正装配时导入：只加载配置里用到的那一个，
+    # 导入 anthropic / openai 各要数秒，启动时全部加载会明显拖慢 CLI。
+    from langchain_openai import ChatOpenAI
+
     # 仅在显式配置 base_url 时传入；传 None 会让 SDK 回退读 OPENAI_BASE_URL。
     if settings.openai_base_url:
         kwargs.setdefault("base_url", settings.openai_base_url)
@@ -51,6 +55,8 @@ def _build_openai(settings: Settings, model: str, **kwargs: Any) -> BaseChatMode
 
 
 def _build_deepseek(settings: Settings, model: str, **kwargs: Any) -> BaseChatModel:
+    from langchain_openai import ChatOpenAI
+
     if not settings.deepseek_base_url:
         raise ProviderConfigError(
             "deepseek 缺少网关地址：请运行 `gaca init` 配置，或设置 GAI_DEEPSEEK_BASE_URL"
@@ -64,6 +70,8 @@ def _build_deepseek(settings: Settings, model: str, **kwargs: Any) -> BaseChatMo
 
 
 def _build_anthropic(settings: Settings, model: str, **kwargs: Any) -> BaseChatModel:
+    from langchain_anthropic import ChatAnthropic
+
     # 显式传 base_url：ChatAnthropic 会读 ANTHROPIC_BASE_URL 环境变量，
     # 不传的话可能被宿主环境的地址带偏。
     kwargs.setdefault("base_url", "https://api.anthropic.com")
@@ -98,6 +106,8 @@ def _build_custom(settings: Settings, provider: str, model: str, **kwargs: Any) 
         )
     secret = SecretStr(custom.api_key)
     if custom.protocol == "anthropic":
+        from langchain_anthropic import ChatAnthropic
+
         kwargs.setdefault("base_url", custom.base_url or "https://api.anthropic.com")
         kwargs.setdefault("max_tokens", DEFAULT_ANTHROPIC_MAX_TOKENS)
         return ChatAnthropic(model=model, api_key=secret, **kwargs)  # type: ignore[call-arg]
@@ -105,6 +115,8 @@ def _build_custom(settings: Settings, provider: str, model: str, **kwargs: Any) 
         raise ProviderConfigError(
             f"{provider} 缺少服务地址：请运行 `gaca init` 重新配置"
         )
+    from langchain_openai import ChatOpenAI
+
     return ChatOpenAI(model=model, base_url=custom.base_url, api_key=secret, **kwargs)
 
 
