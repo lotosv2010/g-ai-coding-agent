@@ -97,8 +97,7 @@ uv run gaca -w D:\path\to\project # 把该目录本身作为工作区
 
 项目 key 由项目根绝对路径清洗而来，例如 `D:\github\g-ai-coding-agent` →
 `D--github-g-ai-coding-agent`。工作区里的产物与 `~/.gaca/` 里的会话、记忆互不影响；要清历史就删
-状态目录。旧版留在 `workspace/` 里的 `sessions.db` 与 `memory/` 用 `uv run gaca migrate` 迁移
-（显式执行、幂等，Windows 下若库被占用会提示先关掉其他 `gaca`）。
+状态目录。
 
 会话内命令：输入 `/` 弹出命令菜单；`/model`（方向键选择或 `/model <名称>` 直接切换）、`/new`、`/resume`、`/memory`、`/help`、`/exit`。
 等待模型或执行工具时终端有 spinner 提示。

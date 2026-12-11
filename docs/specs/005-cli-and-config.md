@@ -15,7 +15,7 @@
 | `gaca --trace` | 开启 LangChain 调用追踪（`langchain_core` 回调打点）进入 REPL |
 | `gaca init` | 编辑用户级配置：已配置时进入编辑菜单，未配置时走完整向导 |
 | `gaca init --reset` | 忽略已有配置，从零走完整向导并覆盖 |
-| `gaca migrate` | 把旧版落在工作区里的 `sessions.db` 与 `memory/` 搬到 `~/.gaca`（显式、幂等） |
+| `gaca mcp add/list/get/remove/help` | 管理第三方 MCP 服务（读写用户级 `~/.gaca/config.json`，不连接服务） |
 | `gaca version` | 打印包版本 |
 
 路径推导（项目根 / 工作区 / 状态目录 / 会话库 / 两层记忆）由 `config/layout.py` 统一完成，
@@ -157,5 +157,7 @@
 config/{__init__,paths,layout,models,store,settings}.py
 llm/__init__.py
 agents/{assembly,sessions,memory,__init__}.py
-cli/{main,wizard,repl,commands,render,select,trace,migrate}.py
+cli/{main,wizard,repl,commands,render,select,terminal,trace}.py
+cli/mcp.py                         # gaca mcp 命令组（add / list / get / remove / help）
+config/defaults.py                 # 默认值常量（镜像、地址、超时、审批策略）
 ```

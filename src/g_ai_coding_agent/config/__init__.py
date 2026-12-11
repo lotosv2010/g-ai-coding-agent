@@ -16,6 +16,7 @@ from .models import BUILTIN_PROVIDERS, CustomProvider, GacaConfig, ProviderName
 from .paths import (
     get_project_root,
     global_memory_dir,
+    project_config_path,
     project_key,
     project_memory_dir,
     project_state_dir,
@@ -45,6 +46,7 @@ __all__ = [
     "global_memory_dir",
     "is_configured",
     "load_scope_config",
+    "project_config_path",
     "project_key",
     "project_memory_dir",
     "project_state_dir",

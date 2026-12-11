@@ -23,6 +23,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.store.base import BaseStore
 
 from g_ai_coding_agent.config import RuntimePaths, Settings, get_settings, resolve_runtime_paths
+from g_ai_coding_agent.config.defaults import DEFAULT_APPROVAL, EXECUTE_TIMEOUT_SECONDS
 from g_ai_coding_agent.llm import build_chat_model, resolve_model
 from g_ai_coding_agent.runtime import Executor, ResolvedExecutor, resolve_executor
 from g_ai_coding_agent.tools.memory import build_remember_tool
@@ -270,7 +271,7 @@ def build_agent(
         backend = _build_backend(
             paths,
             executor=executor,
-            timeout=int(settings.execute_timeout_seconds or 120),
+            timeout=int(settings.execute_timeout_seconds or EXECUTE_TIMEOUT_SECONDS),
         )
         tools, middleware, memory_sources = _memory_parts(settings, paths, backend)
         if memory_sources is not None:
@@ -278,7 +279,7 @@ def build_agent(
         if executor is not None:
             interrupt_on = build_execute_interrupt_on(
                 workdir=executor.workdir,
-                approval=settings.execute_approval or "dangerous",
+                approval=settings.execute_approval or DEFAULT_APPROVAL,
             )
             workdir = executor.workdir
 

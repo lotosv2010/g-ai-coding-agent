@@ -12,14 +12,15 @@ from typing import Any
 
 from rich.text import Text
 
+from g_ai_coding_agent.agents import DETAIL_KEYS
+
 from .render import (
-    ICON_CALL,
     ICON_DONE,
     ICON_FAIL,
     ICON_NOTE,
     ICON_OK,
+    ICON_REPLY,
     ICON_STEP,
-    ICON_THINK,
     ICON_USER,
     ReasoningStream,
     chunk_reasoning,
@@ -27,6 +28,7 @@ from .render import (
     console,
     print_event,
     print_markdown,
+    tool_line,
 )
 
 #: 步骤标题；正文统一 dim，和白色的最终回答区分开。
@@ -44,7 +46,6 @@ _ARG_KEYS: dict[str, tuple[str, ...]] = {
     "glob": ("pattern", "path"),
     "grep": ("pattern", "path"),
 }
-_FALLBACK_ARG_KEYS = ("path", "file_path", "pattern", "command", "query", "url")
 
 #: 单行上限：调用行与结果预览都截断，避免一次工具把终端刷满。
 _MAX_CALL = 96
@@ -80,7 +81,7 @@ class TraceRenderer:
         # 本轮最后一条模型消息才作为最终回答用默认色输出。
         self._pending: list[str] = []
         # 思考内容不回放给模型，也不参与「最终回答」的判定，流到即打。
-        self._thinking = ReasoningStream(header=f"{ICON_THINK} 思考")
+        self._thinking = ReasoningStream()
 
     def on_model_chunk(self, chunk: Any, meta: dict[str, Any]) -> None:
         """模型节点收到 token：步骤切换时先收尾上一段，再打步骤标题。"""
@@ -93,7 +94,7 @@ class TraceRenderer:
             self._flush(intermediate=True)
             print_event(
                 ICON_STEP,
-                "AGENT",
+                "智能体",
                 f"步骤 {self._steps} · 模型推理",
                 icon_style=_STEP_ICON_STYLE,
                 label_style=_STEP_LABEL_STYLE,
@@ -127,7 +128,7 @@ class TraceRenderer:
         elif event == "tool-error":
             body = _truncate(_one_line(str(payload.get("message") or "未知错误")), _MAX_CALL)
             name = self._call_names.pop(call_id, "tool")
-            line = Text("  ")
+            line = Text()
             line.append(f"{ICON_FAIL} ", style="bold red")
             line.append(name, style="red")
             line.append(f"  {body}", style="dim red")
@@ -163,19 +164,15 @@ class TraceRenderer:
         if not text:
             return
         if intermediate:
-            print_event(ICON_NOTE, body=text, icon_style="dim", indent=2)
+            print_event(ICON_NOTE, body=text, icon_style="dim")
         else:
             # 最终回答按 Markdown 渲染；过程行保持灰色原文，避免样式打架。
+            print_event(ICON_REPLY, "生成回答", icon_style="bold cyan", label_style="bold")
             print_markdown(text)
 
     def _print_call(self, name: str, payload: Any) -> None:
         detail = format_tool_args(name, payload)
-        line = Text("  ")
-        line.append(f"{ICON_CALL} ", style="cyan")
-        line.append(name, style="bold cyan")
-        if detail:
-            line.append(f"  {_truncate(detail, _MAX_CALL)}", style=_BODY_STYLE)
-        console.print(line)
+        console.print(tool_line(name, _truncate(detail, _MAX_CALL) if detail else ""))
 
     def _print_result(self, output: Any, *, call_id: str) -> None:
         ok = getattr(output, "status", "success") != "error"
@@ -183,7 +180,7 @@ class TraceRenderer:
         preview, extra = _preview(_output_text(output))
         body = preview or ("完成" if ok else "失败")
         stats = [item for item in (extra, f"{self._elapsed(call_id):.2f}s") if item]
-        line = Text("  ")
+        line = Text()
         line.append(f"{ICON_OK if ok else ICON_FAIL} ", style="bold green" if ok else "bold red")
         line.append(name, style="cyan" if ok else "red")
         line.append(f"  {body}", style=_BODY_STYLE if ok else "dim red")
@@ -210,7 +207,7 @@ def format_tool_args(name: str, payload: Any) -> str:
         return _truncate(_one_line(payload), _MAX_CALL)
     if not isinstance(payload, dict):
         return ""
-    keys = _ARG_KEYS.get(name, _FALLBACK_ARG_KEYS)
+    keys = _ARG_KEYS.get(name, DETAIL_KEYS)
     picked: list[str] = []
     for key in keys:
         if len(picked) == 2:

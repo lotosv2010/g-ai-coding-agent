@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import logging
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -15,7 +17,10 @@ from langchain_core.tools import BaseTool
 
 from g_ai_coding_agent.config import Settings
 
-__all__ = ["McpToolHandle", "check_mcp_server", "load_mcp_tools"]
+__all__ = ["MCP_NAME_RE", "McpToolHandle", "check_mcp_server", "load_mcp_tools"]
+
+#: 服务名会拼进工具名前缀并写进 JSON，限定为字母数字开头的常见标识符字符。
+MCP_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]*$")
 
 
 @dataclass(slots=True)
@@ -26,12 +31,15 @@ class McpToolHandle:
     servers: tuple[str, ...] = ()
     #: 服务名 → 该服务提供的工具名；供 `/mcp` 展示，不影响运行。
     tool_names: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    #: 服务名 → 连接失败的简要原因；其余服务可用时只跳过、不中断会话。
+    failed: dict[str, str] = field(default_factory=dict)
     error: str | None = None
     _adapter: Any = None  # MCPAdapter | None
 
     @property
-    def enabled(self) -> bool:
-        return bool(self.tools)
+    def failure_note(self) -> str:
+        """连接失败的服务与原因，一句话；全部可用时为空串。"""
+        return "、".join(f"{name}（{reason}）" for name, reason in self.failed.items())
 
     async def aclose(self) -> None:
         """关闭 adapter（幂等）；Windows 上不关会残留 node / chromium 孤儿进程。"""
@@ -66,6 +74,39 @@ def _group_tools(names: list[str], servers: tuple[str, ...]) -> dict[str, tuple[
     return {server: tuple(items) for server, items in grouped.items()}
 
 
+def _brief_reason(exc: BaseException | None) -> str:
+    """取异常链最内层的文案。
+
+    `MCPConfigTransport` 抛的是包了一层的 `ExceptionGroup`，`str()` 只有
+    「unhandled errors in a TaskGroup」，真正的 `MCPError: Connection closed`
+    / `Server returned an error response` 在最里层。
+    """
+    while exc is not None and (nested := getattr(exc, "exceptions", None)):
+        exc = nested[-1]
+    return (str(exc).strip() if exc is not None else "") or "未知错误"
+
+
+class _ConnectFailureCollector(logging.Filter):
+    """收集 `MCPConfigTransport` 的「连接失败，已跳过」告警并拦下记录。
+
+    fastmcp 对每个连不上的后端打一条 `warning` 且带 `exc_info=True`，多服务时整屏
+    Rich traceback，与服务仍可继续的事实不符；拦下后只用一句话汇报服务名与根因。
+    """
+
+    _PREFIX = "Failed to connect to MCP server"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.failed: dict[str, str] = {}
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if not record.getMessage().startswith(self._PREFIX):
+            return True
+        name = str(record.args[0]) if record.args else "?"
+        self.failed[name] = _brief_reason(record.exc_info[1] if record.exc_info else None)
+        return False
+
+
 def check_mcp_server(name: str, server: dict[str, Any]) -> str | None:
     """校验单个 MCP 服务配置，返回中文错误文案；通过返回 `None`。
 
@@ -76,6 +117,8 @@ def check_mcp_server(name: str, server: dict[str, Any]) -> str | None:
     """
     if not name:
         return "MCP 服务名不能为空。"
+    if not MCP_NAME_RE.match(name):
+        return f"MCP 服务名 {name!r} 无效：只能用字母、数字、下划线、点和短横线，且不能以符号开头。"
     if not isinstance(server, dict):
         return f"MCP 服务 {name} 的配置必须是对象。"
     command = server.get("command")
@@ -101,33 +144,48 @@ async def load_mcp_tools(settings: Settings) -> McpToolHandle:
         return McpToolHandle()
     servers = settings.mcp_servers or {}
     if not servers:
-        return McpToolHandle(error="MCP 已启用，但还没有配置任何服务（运行 `gaca init` 添加）。")
+        return McpToolHandle(error="MCP 已启用，但还没有配置任何服务（运行 `gaca mcp add` 添加）。")
+    collector = _ConnectFailureCollector()
     try:
-        # 导入 langchain.mcp 会发 Beta 警告；contextvar 在 with 块外失效，
-        # 所以 beta 模块的 import 必须写在 with 块内。
-        from langchain_core._api import suppress_langchain_beta_warning
+        # 多服务合成时 fastmcp 会对每个已连接后端打一条「Proxy detected connected client…」INFO，
+        # 纯噪音；真正的失败仍以异常抛出，不靠这行日志。
+        logging.getLogger("fastmcp.server.providers.proxy").setLevel(logging.WARNING)
 
-        with suppress_langchain_beta_warning():
-            from fastmcp import Client
-            from fastmcp.client.transports import MCPConfigTransport
-            from fastmcp.mcp_config import MCPConfig
-            from langchain.mcp import MCPAdapter
+        # 连接失败的 warning 带完整 traceback，由收集器拦下、改成一句话汇报。
+        connect_logger = logging.getLogger("fastmcp.client.transports.config")
+        connect_logger.addFilter(collector)
+        try:
+            # 导入 langchain.mcp 会发 Beta 警告；contextvar 在 with 块外失效，
+            # 所以 beta 模块的 import 必须写在 with 块内。
+            from langchain_core._api import suppress_langchain_beta_warning
 
-        # 归一化后的字段名要还原成 fastmcp 认识的 mcpServers，否则报「No MCP servers defined」。
-        config = MCPConfig.from_dict({"mcpServers": servers})
-        client = Client(
-            MCPConfigTransport(config),
-            mode="legacy",  # 第三方托管 MCP 必须 legacy，否则卡协议协商
-            timeout=300,
-        )
-        adapter = MCPAdapter(client)
-        tools = await adapter.list_tools()
-        names = [tool.name for tool in tools]
-        return McpToolHandle(
-            tools=tools,
-            servers=tuple(servers),
-            tool_names=_group_tools(names, tuple(servers)),
-            _adapter=adapter,
-        )
+            with suppress_langchain_beta_warning():
+                from fastmcp import Client
+                from fastmcp.client.transports import MCPConfigTransport
+                from fastmcp.mcp_config import MCPConfig
+                from langchain.mcp import MCPAdapter
+
+            # 归一化后的字段名要还原成 fastmcp 认识的 mcpServers，否则报「No MCP servers defined」。
+            config = MCPConfig.from_dict({"mcpServers": servers})
+            client = Client(
+                MCPConfigTransport(config),
+                mode="legacy",  # 第三方托管 MCP 必须 legacy，否则卡协议协商
+                timeout=300,
+            )
+            adapter = MCPAdapter(client)
+            tools = await adapter.list_tools()
+            names = [tool.name for tool in tools]
+            return McpToolHandle(
+                tools=tools,
+                servers=tuple(servers),
+                tool_names=_group_tools(names, tuple(servers)),
+                failed=dict(collector.failed),
+                _adapter=adapter,
+            )
+        finally:
+            connect_logger.removeFilter(collector)
     except Exception as exc:  # noqa: BLE001 - 启动 / 协议错误统一降级
-        return McpToolHandle(error=f"MCP 服务启动失败：{exc}")
+        handle = McpToolHandle(failed=dict(collector.failed))
+        detail = handle.failure_note
+        handle.error = f"MCP 服务启动失败：{detail}；{exc}" if detail else f"MCP 服务启动失败：{exc}"
+        return handle

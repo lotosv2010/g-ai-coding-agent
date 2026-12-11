@@ -7,6 +7,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .defaults import DEEPSEEK_BASE_URL
+
 #: 内置模型源；顺序即向导菜单顺序。
 BUILTIN_PROVIDERS: tuple[str, ...] = ("deepseek", "openai", "anthropic")
 
@@ -52,7 +54,7 @@ class GacaConfig(BaseModel):
     openai_base_url: str | None = None
     anthropic_api_key: str | None = None
     deepseek_api_key: str | None = None
-    deepseek_base_url: str | None = "https://api.deepseek.com/v1"
+    deepseek_base_url: str | None = DEEPSEEK_BASE_URL
 
     thinking_budget_tokens: int | None = Field(
         default=None,

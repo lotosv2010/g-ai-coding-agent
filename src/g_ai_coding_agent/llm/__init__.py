@@ -25,6 +25,8 @@ __all__ = [
 ]
 
 DEFAULT_ANTHROPIC_MAX_TOKENS = 4096
+#: Anthropic 官方端点；显式传入，避免被宿主环境的 ANTHROPIC_BASE_URL 带偏。
+_ANTHROPIC_BASE_URL = "https://api.anthropic.com"
 
 
 class ProviderConfigError(ValueError):
@@ -90,7 +92,7 @@ def _build_anthropic(settings: Settings, model: str, **kwargs: Any) -> BaseChatM
 
     # 显式传 base_url：ChatAnthropic 会读 ANTHROPIC_BASE_URL 环境变量，
     # 不传的话可能被宿主环境的地址带偏。
-    kwargs.setdefault("base_url", "https://api.anthropic.com")
+    kwargs.setdefault("base_url", _ANTHROPIC_BASE_URL)
     kwargs.setdefault("max_tokens", DEFAULT_ANTHROPIC_MAX_TOKENS)
     _apply_thinking(settings, kwargs)
     # ChatAnthropic 的 __init__ 签名是 (*args, **kwargs)，mypy 认不出 `model`，
@@ -125,7 +127,7 @@ def _build_custom(settings: Settings, provider: str, model: str, **kwargs: Any) 
     if custom.protocol == "anthropic":
         from langchain_anthropic import ChatAnthropic
 
-        kwargs.setdefault("base_url", custom.base_url or "https://api.anthropic.com")
+        kwargs.setdefault("base_url", custom.base_url or _ANTHROPIC_BASE_URL)
         kwargs.setdefault("max_tokens", DEFAULT_ANTHROPIC_MAX_TOKENS)
         _apply_thinking(settings, kwargs)
         return ChatAnthropic(model=model, api_key=secret, **kwargs)  # type: ignore[call-arg]

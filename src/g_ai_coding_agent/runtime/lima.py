@@ -13,12 +13,12 @@ import base64
 import shlex
 from dataclasses import dataclass
 
+from g_ai_coding_agent.config.defaults import LIMA_INSTANCE
+from g_ai_coding_agent.config.defaults import LIMA_WORKDIR as DEFAULT_WORKDIR
+
 from .executor import ExecResult, run_capture
 
 __all__ = ["DEFAULT_WORKDIR", "LimaExecutor"]
-
-#: 实例内默认工作目录；可用 `GAI_LIMA_WORKDIR` 覆盖。
-DEFAULT_WORKDIR = "/home/agent/workspace"
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,7 +26,7 @@ class LimaExecutor:
     """在 lima 实例的 `workdir` 内执行命令。"""
 
     workdir: str = DEFAULT_WORKDIR
-    instance: str = "gaca-sandbox"
+    instance: str = LIMA_INSTANCE
     name: str = "lima"
 
     def run(self, command: str, *, timeout: int) -> ExecResult:

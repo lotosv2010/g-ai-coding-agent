@@ -15,6 +15,14 @@ from pydantic import Field, SecretStr
 from pydantic.fields import FieldInfo
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
+from .defaults import (
+    DEEPSEEK_BASE_URL,
+    DEFAULT_APPROVAL,
+    DOCKER_IMAGE,
+    EXECUTE_TIMEOUT_SECONDS,
+    LIMA_INSTANCE,
+    LIMA_WORKDIR,
+)
 from .models import CustomProvider, ProviderName
 from .paths import get_project_root
 from .store import load_file_config
@@ -70,7 +78,7 @@ class Settings(BaseSettings):
     openai_base_url: str | None = None
     deepseek_api_key: SecretStr | None = None
     # OpenAI 兼容协议的官方端点；留空则用 SDK 默认
-    deepseek_base_url: str | None = "https://api.deepseek.com/v1"
+    deepseek_base_url: str | None = DEEPSEEK_BASE_URL
 
     thinking_budget_tokens: int | None = Field(
         default=None,
@@ -125,11 +133,11 @@ class Settings(BaseSettings):
         description="命令执行环境：auto / host / wsl / docker / lima / off（GAI_EXECUTOR）。",
     )
     execute_timeout_seconds: int = Field(
-        default=120,
+        default=EXECUTE_TIMEOUT_SECONDS,
         description="单条命令的默认超时秒数；`execute` 工具可自行覆盖（GAI_EXECUTE_TIMEOUT_SECONDS）。",
     )
     execute_approval: str = Field(
-        default="dangerous",
+        default=DEFAULT_APPROVAL,
         description=(
             "命令审批策略：dangerous（危险命令才弹）/ always / never（GAI_EXECUTE_APPROVAL）。"
         ),
@@ -139,16 +147,16 @@ class Settings(BaseSettings):
         description="WSL 发行版名称；留空用默认发行版（GAI_WSL_DISTRO）。",
     )
     docker_image: str = Field(
-        default="node:22-bookworm",
+        default=DOCKER_IMAGE,
         description="docker 执行器使用的镜像（GAI_DOCKER_IMAGE）。",
     )
     lima_instance: str = Field(
-        default="gaca-sandbox",
+        default=LIMA_INSTANCE,
         description="lima 执行器使用的实例名（GAI_LIMA_INSTANCE）。",
     )
     lima_workdir: str | None = Field(
         default=None,
-        description="lima 实例内的工作目录；留空用 /home/agent/workspace（GAI_LIMA_WORKDIR）。",
+        description=f"lima 实例内的工作目录；留空用 {LIMA_WORKDIR}（GAI_LIMA_WORKDIR）。",
     )
 
     debug: bool = Field(

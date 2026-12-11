@@ -5,7 +5,7 @@
 - `gaca --model <别名或 provider:model>`：以指定模型启动
 - `gaca -w <目录>`：把该目录作为工作区（默认就是启动目录）
 - `gaca --trace`：逐步打印智能体的工作过程（步骤、工具调用与结果）
-- `gaca migrate`：把旧版落在工作区里的会话库与记忆搬到 `~/.gaca`
+- `gaca mcp`：管理第三方 MCP 服务（add / list / get / remove / help）
 - `gaca version`：打印版本号
 """
 
@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from typing import NoReturn
+from types import MethodType
+from typing import Any, NoReturn
 
 import typer
 
@@ -27,12 +28,59 @@ from g_ai_coding_agent.config import (
     set_project_root,
 )
 
-from .migrate import run_migrate
+from .mcp import mcp_app
 from .render import Spinner, package_version, print_error
 from .wizard import run_wizard
 
 #: Typer 的 context_settings 不向子命令下传，每个 `@app.command` 都要单独带上。
 HELP_OPTS = {"help_option_names": ["-h", "--help"]}
+
+#: click / typer 内置选项的说明是硬编码英文，这里换成中文。
+_OPTION_HELP = {
+    "--install-completion": "为当前 shell 安装自动补全。",
+    "--show-completion": "显示当前 shell 的自动补全脚本，便于复制或自定义安装。",
+}
+_HELP_OPTION_HELP = "显示帮助并退出。"
+
+
+def _command_base(command: Any) -> Any:
+    """实例所属的 `Command` 基类。
+
+    Typer 0.29 自带一份 vendored click，`typer.Typer` 生成的命令不是外层
+    `click.Command` 的实例，直接调用外层基类会走错 `_param_memo` 分支。
+    """
+    return next(cls for cls in type(command).__mro__ if cls.__name__ == "Command")
+
+
+def _localized_help_option(self: Any, ctx: Any) -> Any:
+    """`--help` 由 click 惰性生成，只能替换生成方法来改它的说明。"""
+    option = _command_base(self).get_help_option(self, ctx)
+    if option is not None:
+        option.help = _HELP_OPTION_HELP
+    return option
+
+
+def _localize(command: Any) -> None:
+    for param in command.params:
+        for opt in param.opts:
+            if opt in _OPTION_HELP:
+                param.help = _OPTION_HELP[opt]
+    command.get_help_option = MethodType(_localized_help_option, command)
+    for sub in getattr(command, "commands", {}).values():
+        _localize(sub)
+
+
+_original_get_command = typer.main.get_command
+
+
+def _localized_get_command(typer_instance: typer.Typer) -> Any:
+    """包住 `typer.main.get_command`：click 命令只在这一刻生成，补丁也在这里落下。"""
+    command = _original_get_command(typer_instance)
+    _localize(command)
+    return command
+
+
+typer.main.get_command = _localized_get_command
 
 app = typer.Typer(
     name="gaca",
@@ -96,6 +144,10 @@ def main(
     ),
 ) -> None:
     """不带子命令时启动交互式会话。"""
+    # 子命令（如 `gaca -w DIR mcp list`）也要按 `-w` 定位项目根：
+    # 项目级配置与 `.gaca/` 覆盖提示都跟着它走；只设根，不建目录。
+    if workspace is not None:
+        set_project_root(workspace.expanduser().resolve())
     if ctx.invoked_subcommand is not None:
         return
 
@@ -130,22 +182,7 @@ def init_command(
     run_wizard(force_full=reset)
 
 
-@app.command("migrate", context_settings=HELP_OPTS)
-def migrate_command(
-    # B008：ruff 只对 `Path` 注解的 typer.Option 误报，其余类型不报。
-    workspace: Path | None = typer.Option(  # noqa: B008
-        None,
-        "--workspace",
-        "-w",
-        help="工作区目录（智能体可写的根）；缺省为启动目录本身。指定后该目录就是工作区。",
-        file_okay=False,
-        dir_okay=True,
-        resolve_path=False,
-    ),
-) -> None:
-    """把旧版落在工作区里的 `sessions.db` 与 `memory/` 搬到 `~/.gaca`。"""
-    _settings, paths = _prepare(workspace)
-    run_migrate(paths)
+app.add_typer(mcp_app, name="mcp")
 
 
 @app.command(context_settings=HELP_OPTS)

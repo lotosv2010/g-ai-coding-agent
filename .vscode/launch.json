@@ -25,7 +25,7 @@
       "type": "debugpy",
       "request": "launch",
       "module": "g_ai_coding_agent",
-      "args": ["--new", "--model", "deepseek-flash"],
+      "args": ["--model", "deepseek-flash"],
       "console": "integratedTerminal",
       "cwd": "${workspaceFolder}",
       "justMyCode": true

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, cast
 from langchain_core.messages import AIMessageChunk, HumanMessage
 
 from g_ai_coding_agent.agents import (
+    DETAIL_KEYS,
     AgentBuildError,
     AgentBundle,
     SessionMeta,
@@ -26,6 +27,7 @@ from g_ai_coding_agent.agents import (
     pending_elicitations,
 )
 from g_ai_coding_agent.config import RuntimePaths, Settings, get_settings
+from g_ai_coding_agent.config.defaults import DEFAULT_APPROVAL
 from g_ai_coding_agent.llm import ProviderConfigError, available_models
 from g_ai_coding_agent.mcps import McpToolHandle, load_mcp_tools
 
@@ -33,6 +35,7 @@ from .approval import review
 from .commands import COMMANDS, HELP_TEXT, CommandSpec, parse_command
 from .prompt import read_line
 from .render import (
+    ICON_REPLY,
     MarkdownStream,
     ReasoningStream,
     Spinner,
@@ -42,6 +45,7 @@ from .render import (
     format_local_time,
     print_banner,
     print_error,
+    print_event,
     print_incomplete_turn,
     print_info,
     print_markdown,
@@ -63,21 +67,6 @@ if TYPE_CHECKING:
 
 #: `pending_redo` 的特殊值：本轮之前没有任何检查点（首轮就失败），回退方式是删掉整个 thread。
 _REDO_EMPTY = "empty"
-
-#: 工具入参里最像「操作对象」的字段，用作提示行右侧的补充说明。
-#: 尾部几个是 MCP 工具的常用入参（如 `browser_*`）：地址、元素引用、页面文本、CSS 选择器。
-_TOOL_DETAIL_KEYS = (
-    "file_path",
-    "path",
-    "pattern",
-    "command",
-    "query",
-    "url",
-    "element",
-    "ref",
-    "text",
-    "selector",
-)
 
 
 async def run_repl(
@@ -124,6 +113,8 @@ async def run_repl(
 
             if mcp.error:
                 print_info(f"MCP 服务不可用：{mcp.error}")
+            elif mcp.failed:
+                print_info(f"MCP 服务连接失败，已跳过：{mcp.failure_note}")
             if error is not None:
                 print_error(error)
                 if hint_init:
@@ -159,6 +150,7 @@ class _Printer:
 
     def __init__(self, spinner: Spinner | None = None) -> None:
         self._run_id: str | None = None
+        self._answered = False
         self._stream = MarkdownStream(emit=self._emit)
         self._thinking = ReasoningStream(on_activity=self._stop_spinner)
         self._spinner = spinner
@@ -193,6 +185,9 @@ class _Printer:
 
     def _emit(self, text: str) -> None:
         self._stop_spinner()
+        if not self._answered:
+            self._answered = True
+            print_event(ICON_REPLY, "生成回答", icon_style="bold cyan", label_style="bold")
         print_markdown(text)
 
 
@@ -358,7 +353,7 @@ class _Session:
         """`/sandbox`：执行器、工作目录与审批模式。"""
         print_sandbox_status(
             self.bundle.sandbox.status if self.bundle.sandbox else None,
-            approval=self.settings.execute_approval or "dangerous",
+            approval=self.settings.execute_approval or DEFAULT_APPROVAL,
         )
 
     def _show_mcp(self) -> None:
@@ -627,7 +622,7 @@ def _handle_tool_event(payload: Any, names: dict[str, str]) -> None:
 def _tool_detail(payload: Any) -> str:
     if not isinstance(payload, dict):
         return ""
-    for key in _TOOL_DETAIL_KEYS:
+    for key in DETAIL_KEYS:
         value = payload.get(key)
         if isinstance(value, str) and value:
             return value

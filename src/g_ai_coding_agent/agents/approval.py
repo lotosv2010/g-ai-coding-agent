@@ -17,27 +17,35 @@ from typing import Any
 from langgraph.types import Command
 
 __all__ = [
-    "CANCEL_MESSAGE",
+    "DETAIL_KEYS",
     "REJECT_MESSAGE",
     "ApprovalRequest",
     "decline_elicitations",
     "pending_approvals",
     "pending_elicitations",
-    "reject_all",
     "resume_command",
 ]
 
 #: 拒绝时回给模型的说明；它会被包成一条失败的 `ToolMessage`。
 REJECT_MESSAGE = "用户拒绝执行该操作。不要重试同一个调用，除非用户明确要求。"
 
-#: 用户中断审批（Ctrl+C / Esc）时的说明。
-CANCEL_MESSAGE = "用户取消了本次审批，操作未执行。"
-
 #: `langchain.mcp.elicitation` 的中断类型；硬编码避免 import 触发 Beta 警告。
 _ELICITATION_TYPE = "mcp_elicitation"
 
-#: 中断里最像「操作对象」的字段：`execute` 是 `command`，浏览器工具是 url / 元素或文本。
-_DETAIL_KEYS = ("command", "url", "element", "ref", "text", "selector", "path")
+#: 工具入参里最像「操作对象」的字段：命令、文件、地址、元素或文本。
+#: 审批提示、工具调用行与 trace 兜底展示共用同一份优先级。
+DETAIL_KEYS = (
+    "file_path",
+    "path",
+    "pattern",
+    "command",
+    "query",
+    "url",
+    "element",
+    "ref",
+    "text",
+    "selector",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,7 +68,7 @@ def _detail(args: Any) -> str:
     """从工具入参里挑一个最像「操作对象」的值，用于提示行；没有就返回空串。"""
     if not isinstance(args, dict):
         return ""
-    for key in _DETAIL_KEYS:
+    for key in DETAIL_KEYS:
         value = args.get(key)
         if isinstance(value, str) and value:
             return value
@@ -124,11 +132,4 @@ def resume_command(approved: Sequence[bool]) -> Command:
             decisions.append({"type": "approve"})
         else:
             decisions.append({"type": "reject", "message": REJECT_MESSAGE})
-    return Command(resume={"decisions": decisions})
-
-
-def reject_all(requests: Sequence[Any], *, message: str = CANCEL_MESSAGE) -> Command:
-    """整批拒绝（用户取消审批时用），保持决定数与待审调用数一致。"""
-    count = max(len(pending_approvals(requests)), 1)
-    decisions = [{"type": "reject", "message": message} for _ in range(count)]
     return Command(resume={"decisions": decisions})

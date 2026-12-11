@@ -1,15 +1,11 @@
 """交互式输入行：输入 `/` 时在下方实时列出匹配的斜杠命令。
 
-不引入新依赖：Windows 用 `msvcrt` 逐键读取，POSIX 切 raw 模式按字节读取
-（UTF-8 多字节字符按字节数补齐后整体解码）；非交互终端回退到普通 `input`。
+逐键读取、raw 模式与编码探测复用 `cli/terminal.py`；非交互终端回退到普通 `input`。
 """
 
 from __future__ import annotations
 
-import os
-import sys
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Sequence
 
 from rich.cells import cell_len
 from rich.console import Group, RenderableType
@@ -18,7 +14,8 @@ from rich.text import Text
 
 from .commands import CommandSpec
 from .render import console
-from .select import POINTER, _can_encode
+from .select import POINTER
+from .terminal import can_encode, is_interactive, raw_mode, read_key
 
 #: 提示符；不可编码控制台由 Rich 的 markup 仍然渲染成 ASCII `>`。
 PROMPT = "[bold cyan]> [/]"
@@ -27,7 +24,7 @@ _PROMPT_STYLE = "bold cyan"
 #: 建议列表底部的一行快捷键说明。
 HINT = (
     "↑/↓ 选择 · Tab 补全 · Enter 确认"
-    if _can_encode("↑↓·")
+    if can_encode("↑↓·")
     else "Up/Down 选择, Tab 补全, Enter 确认"
 )
 
@@ -41,7 +38,7 @@ def read_line(commands: Sequence[CommandSpec]) -> str:
     交互终端下接管按键：行首为 `/` 且尚未输入空格时，在输入行下方列出匹配命令，
     ↑/↓ 移动高亮、Tab 补全、Enter 采用当前高亮项。非交互终端回退到普通 `input`。
     """
-    if not _interactive():
+    if not is_interactive():
         return console.input(PROMPT)
     try:
         return _read_interactive(commands)
@@ -62,7 +59,7 @@ def _read_interactive(commands: Sequence[CommandSpec]) -> str:
     # 光标块由自己绘制；隐藏原生光标，避免它停在建议列表底部。
     console.show_cursor(False)
     try:
-        with _raw_mode(), Live(
+        with raw_mode(), Live(
             console=console, auto_refresh=False, transient=True
         ) as live:
             while True:
@@ -73,7 +70,7 @@ def _read_interactive(commands: Sequence[CommandSpec]) -> str:
                     index = 0
                 live.update(_render(buffer, pos, matches, index), refresh=True)
 
-                key = _read_key()
+                key = read_key()
                 if key is None:
                     continue
 
@@ -174,105 +171,3 @@ def _render(
         rows.append(row)
     rows.append(Text(HINT, style="dim"))
     return Group(*rows)
-
-
-def _interactive() -> bool:
-    try:
-        return sys.stdin.isatty() and console.is_terminal
-    except (AttributeError, ValueError):
-        return False
-
-
-@contextmanager
-def _raw_mode() -> Iterator[None]:
-    """POSIX 切 raw 模式；Windows 逐键读取不需要预处理。"""
-    if sys.platform == "win32":
-        yield
-        return
-    import termios
-    import tty
-
-    fd = sys.stdin.fileno()
-    saved = termios.tcgetattr(fd)
-    try:
-        tty.setraw(fd)
-        yield
-    finally:
-        termios.tcsetattr(fd, termios.TCSADRAIN, saved)
-
-
-def _read_key() -> str | None:
-    return _read_key_windows() if sys.platform == "win32" else _read_key_posix()
-
-
-def _read_key_windows() -> str | None:
-    import msvcrt
-
-    char = msvcrt.getwch()
-    if char in {"\x00", "\xe0"}:  # 功能键前缀，下一字节是键码
-        code = msvcrt.getwch()
-        return {
-            "H": "up",
-            "P": "down",
-            "K": "left",
-            "M": "right",
-            "G": "home",
-            "O": "end",
-        }.get(code)
-    if char == "\r":
-        return "enter"
-    if char in {"\x08", "\x7f"}:
-        return "backspace"
-    if char == "\t":
-        return "tab"
-    if char == "\x03":
-        return "cancel"
-    if char == "\x04":
-        return "eof"
-    if char == "\x1b":
-        return "esc"
-    return char
-
-
-def _read_key_posix() -> str | None:
-    import select as select_module
-
-    fd = sys.stdin.fileno()
-    char = os.read(fd, 1)
-    if not char:
-        return "eof"
-    byte = char[0]
-
-    if byte == 0x1B:  # Esc 或方向键序列
-        if not select_module.select([fd], [], [], 0.05)[0]:
-            return "esc"
-        if os.read(fd, 1) != b"[":
-            return None
-        return {
-            b"A": "up",
-            b"B": "down",
-            b"C": "right",
-            b"D": "left",
-            b"H": "home",
-            b"F": "end",
-        }.get(os.read(fd, 1))
-    if byte in {0x0D, 0x0A}:
-        return "enter"
-    if byte in {0x08, 0x7F}:
-        return "backspace"
-    if byte == 0x09:
-        return "tab"
-    if byte == 0x03:
-        return "cancel"
-    if byte == 0x04:
-        return "eof"
-    if byte < 0x80:
-        return chr(byte)
-
-    # UTF-8 前导字节：110xxxxx 两字节、1110xxxx 三字节、其余四字节。
-    extra = 1 if byte >> 5 == 0b110 else 2 if byte >> 4 == 0b1110 else 3
-    rest = os.read(fd, extra)
-    try:
-        return (char + rest).decode("utf-8")
-    except UnicodeDecodeError:
-        return None

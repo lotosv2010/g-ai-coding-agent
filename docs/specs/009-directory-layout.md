@@ -135,18 +135,10 @@ def resolve_runtime_paths(*, settings: Settings, workspace_arg: Path | None) -> 
 - 项目级配置随之读取 `DIR/.gaca/config.json`。
 - 状态目录随 `project_root` 派生，同名不同路径的项目互不干扰。
 
-## 迁移
+## 旧数据
 
-`gaca migrate` 显式执行，**不自动移动**，幂等：
-
-1. 旧 `<workspace_root>/sessions.db`（含 `-wal` / `-shm` / `-journal`）→ `<state_dir>/sessions.db`；
-   目标已存在则跳过。同盘 `Path.replace`，跨盘 `shutil.move`；Windows 被占用时提示关闭其他
-   `gaca` 后重试，不删源。
-2. 旧 `<workspace_root>/memory/`：`SOUL.md`、`USER.md` → 全局记忆；
-   `AGENTS.md`、`TOOLS.md`、`MEMORY.md`、`notes/*` → 项目记忆。目标已存在则跳过。
-3. 逐项打印「移动 / 跳过」；移空后删旧空目录，非空保留并提示。
-
-默认工作区不存在或没有旧文件时输出「无需迁移」。
+旧版落在 `<workspace_root>/` 里的 `sessions.db` 与 `memory/` 不再自动迁移，也没有迁移命令；
+需要保留时手工移到 `~/.gaca/projects/<key>/`（会话库、项目记忆）与 `~/.gaca/memory/`（`SOUL.md`、`USER.md`）。
 
 ## 边界
 
@@ -167,5 +159,4 @@ def resolve_runtime_paths(*, settings: Settings, workspace_arg: Path | None) -> 
 3. 说「记住：…」写入项目 `notes/YYYY-MM-DD.md`；`edit_file /global-memory/USER.md` 成功，
    `/global-memory/SOUL.md` 被拒。
 4. `gaca -w <dir>`：banner 与写入路径均为 `<dir>`；状态目录按 `<dir>` 派生。
-5. `gaca migrate` 搬完旧会话库与记忆，`/resume` 可见迁移前会话；重复执行提示无需迁移。
-6. `GAI_SESSION_DB=:memory:` 走内存库；`GAI_STATE_DIR` 覆盖状态根。
+5. `GAI_SESSION_DB=:memory:` 走内存库；`GAI_STATE_DIR` 覆盖状态根。

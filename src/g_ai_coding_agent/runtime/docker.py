@@ -13,6 +13,8 @@ import os
 import sys
 from dataclasses import dataclass, field
 
+from g_ai_coding_agent.config.defaults import DOCKER_IMAGE
+
 from .executor import ExecResult, run_capture
 
 __all__ = ["DockerExecutor"]
@@ -36,7 +38,7 @@ class DockerExecutor:
     """在 `image` 容器内、以宿主工作区为工作目录执行命令。"""
 
     host_workdir: str
-    image: str = "node:22-bookworm"
+    image: str = DOCKER_IMAGE
     workdir: str = field(default=CONTAINER_WORKDIR)
     name: str = "docker"
 

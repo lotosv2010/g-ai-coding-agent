@@ -3,7 +3,7 @@
 ## 目标
 
 把 REPL 从「裸模型单轮调用」升级为「多轮智能体会话」：历史由 LangGraph checkpointer 承担，
-进程退出后能续接，`/new` 与 `/sessions` 管理多条会话。
+进程退出后能续接，`/new` 与 `/resume` 管理多条会话。
 
 ## 决策记录
 
@@ -12,7 +12,7 @@
 | 历史载体 | LangGraph `checkpointer` + `thread_id` | 图状态（消息、文件、子 agent 状态）整块持久化，天然支持中断续接与分叉 |
 | 不用 `RunnableWithMessageHistory` | 弃用 | langchain-core 1.9 起标记弃用，2.0 移除；且只管消息，不管图状态 |
 | 不用 `FileChatMessageHistory` | 弃用 | 位于 `langchain-community`（已 sunset），需额外引入整个包 |
-| 会话键 | `str(uuid7())` | 官方建议；时间有序，`/sessions` 排序与调试都方便 |
+| 会话键 | `str(uuid7())` | 官方建议；时间有序，`/resume` 排序与调试都方便 |
 | 后端存储 | `AsyncSqliteSaver`（`langgraph-checkpoint-sqlite`） | 单文件、零外部依赖，与 `GAI_SESSION_DB` 对齐 |
 | Agent 工作区 | `CompositeBackend`：默认 `FilesystemBackend` 落工作区，`/memory/`、`/global-memory/` 路由到状态目录 | 系统状态在工作区之外，见 `007-workspace-filesystem.md` 与 `009-directory-layout.md` |
 | 会话库位置 | `<state_dir>/sessions.db`（`~/.gaca/projects/<key>/`） | 不在智能体可写区，清理工作区不丢历史；工作区内的同名文件才需要 deny 兜底 |
@@ -203,7 +203,7 @@ checkpointer 模式下**可以**回退，语义是「分叉」而非「删除」
 - 不写工作区以外路径：智能体文件操作经 `CompositeBackend` 落在工作区、`/memory/`、`/global-memory/`；
   会话库与记忆本身在 `~/.gaca` 下，不在智能体可写区。仅当 `GAI_SESSION_DB` 被指回工作区时，
   `_protect_session_db()` 才为该精确文件名补 deny（`-wal` / `-shm` / `-journal` 逐个列，不用通配符）。
-- 无跨会话知识共享：`store=` 未接入，`/sessions` 之间不共享；跨会话的沉淀走文件记忆（见 008）。
+- 无跨会话知识共享：`store=` 未接入，`/resume` 之间不共享；跨会话的沉淀走文件记忆（见 008）。
 - 不调压缩参数：沿用 deepagents 自带 `SummarizationMiddleware` 默认值。
 - 无 LangSmith 托管：checkpointer / store 全部本地管理。
 - `execute` 工具在本轮不可用（无沙盒），系统提示已明确告知模型不要反复重试。
@@ -223,6 +223,6 @@ checkpointer 模式下**可以**回退，语义是「分叉」而非「删除」
 
 ```
 agents/{assembly,sessions,memory,__init__}.py
-cli/{main,repl,commands,render,select,migrate}.py
+cli/{main,repl,commands,render,select,terminal}.py
 config/{layout,settings,paths}.py   # workspace_root / state_dir / session_db
 ```

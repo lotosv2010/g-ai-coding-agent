@@ -18,6 +18,10 @@ from rich.status import Status
 from rich.table import Table
 from rich.text import Text
 
+from g_ai_coding_agent.config import user_config_path
+
+from .terminal import can_encode
+
 if TYPE_CHECKING:
     from g_ai_coding_agent.agents import ExecutorStatus, MemoryStatus
     from g_ai_coding_agent.mcps import McpToolHandle
@@ -25,20 +29,29 @@ if TYPE_CHECKING:
 #: 主输出（stdout）；提示语也用同一个 Console，保证顺序。
 console = Console()
 
-#: 过程行图标。只用 GBK 码表内可编码的字符：旧 Windows 控制台按 GBK 输出，
-#: emoji 与 `▶ ✓ ✗ ⚠ ❯` 这类常见图标会抛 `UnicodeEncodeError`。
-ICON_STEP = "◆"
-ICON_CALL = "→"
-ICON_OK = "√"
-ICON_FAIL = "×"
-ICON_DONE = "★"
+def _icon(emoji: str, fallback: str) -> str:
+    """优先用 emoji；旧 Windows 控制台按 GBK 输出，emoji 编码不了时退回等价符号。"""
+    return emoji if can_encode(emoji) else fallback
+
+
+#: 过程行图标。emoji 在 GBK 控制台上会抛 `UnicodeEncodeError`，按终端编码自动降级。
+ICON_STEP = _icon("✨", "◆")
+ICON_CALL = _icon("🔧", "→")
+ICON_SEARCH = _icon("📚", "→")
+ICON_OK = _icon("✅", "√")
+ICON_FAIL = _icon("❌", "×")
+ICON_DONE = _icon("🎉", "★")
+ICON_REPLY = _icon("💬", "…")
 ICON_INFO = "·"
 ICON_NOTE = "·"
-ICON_USER = "●"
+ICON_USER = _icon("🧑", "●")
 ICON_MODEL = "◆"
 ICON_PATH = "■"
 ICON_EXEC = "▲"
-ICON_THINK = "…"
+ICON_THINK = _icon("🧠", "…")
+
+#: 检索类工具：调用行用「📚 检索知识」而不是「🔧 工具」。
+_SEARCH_TOOLS = {"grep", "glob", "ls", "read_file", "web_search"}
 
 #: 错误单独走 stderr，便于脚本区分。
 error_console = Console(stderr=True)
@@ -140,18 +153,10 @@ def print_markdown(text: str) -> None:
     `UnicodeEncodeError`，这种环境下降级成 `-` 再输出。
     """
     renderable = Markdown(text)
-    if _can_encode(_BULLET):
+    if can_encode(_BULLET):
         console.print(renderable)
         return
     console.print(Segments(_downgrade(console.render(renderable, console.options))))
-
-
-def _can_encode(char: str) -> bool:
-    try:
-        char.encode(console.encoding or "utf-8")
-        return True
-    except (LookupError, UnicodeEncodeError):
-        return False
 
 
 def encodable_text(text: str) -> str:
@@ -260,7 +265,7 @@ class ReasoningStream:
             self._active = True
             if self._on_activity is not None:
                 self._on_activity()
-            console.print(Text(f"  {self._header}", style="dim italic"))
+            console.print(Text(self._header, style="dim italic"))
         text = encodable_text(text)
         console.print(text, style="dim", end="", highlight=False)
         self._line_open = not text.endswith("\n")
@@ -466,20 +471,27 @@ def print_session_banner(
     console.print(Text(f"  {head}", style="dim"))
 
 
-def print_tool_start(name: str, detail: str = "") -> None:
-    """工具调用开始：`→ 名称  入参`，与模型回答分开。"""
-    line = Text("  ")
-    line.append(f"{ICON_CALL} ", style="cyan")
-    line.append(name, style="bold cyan")
+def tool_line(name: str, detail: str = "") -> Text:
+    """工具调用行：`图标 标签  名称  入参`；检索类工具单独用 📚 检索知识。"""
+    icon, label = (ICON_SEARCH, "检索知识") if name in _SEARCH_TOOLS else (ICON_CALL, "工具")
+    line = Text()
+    line.append(f"{icon} ", style="cyan")
+    line.append(label, style="bold")
+    line.append(f" {name}", style="bold cyan")
     if detail:
         line.append(f"  {detail}", style="dim")
-    console.print(line)
+    return line
+
+
+def print_tool_start(name: str, detail: str = "") -> None:
+    """工具调用开始：`🔧 工具 名称  入参`，与模型回答分开。"""
+    console.print(tool_line(name, detail))
 
 
 def print_tool_error(name: str, message: str) -> None:
     error_console.print(
         Text.assemble(
-            (f"  {ICON_FAIL} ", "bold red"),
+            (f"{ICON_FAIL} ", "bold red"),
             (name, "red"),
             (f": {message}", "dim red"),
         )
@@ -586,6 +598,71 @@ def print_sandbox_status(status: ExecutorStatus | None, *, approval: str) -> Non
         console.print(Text(status.detail, style="dim"))
 
 
+def print_mcp_servers(
+    servers: dict[str, object],
+    *,
+    enabled: bool,
+    note: str | None = None,
+) -> None:
+    """`gaca mcp list`：名称 / 类型 / 目标 / 状态；只读配置，不连接服务。"""
+    if not servers:
+        console.print(
+            Text.assemble(
+                (f"{ICON_STEP} ", "bold cyan"), ("MCP 服务", "bold"), (" · 未配置", "yellow")
+            )
+        )
+        console.print(
+            Text("添加：`gaca mcp add <名称> <命令或地址>`，如 `gaca mcp add files npx -y pkg`。", style="dim")
+        )
+        if note:
+            console.print(Text(note, style="dim"))
+        return
+
+    state = "已启用" if enabled else "未启用"
+    table = Table(
+        title=f"{ICON_STEP} MCP 服务 · {len(servers)} 个 · {state}",
+        box=None,
+        padding=(0, 2),
+    )
+    table.add_column("名称", style="cyan", no_wrap=True)
+    table.add_column("类型", no_wrap=True)
+    table.add_column("目标", overflow="fold")
+    table.add_column("状态", no_wrap=True)
+    for name, server in servers.items():
+        table.add_row(
+            name,
+            _mcp_kind(server),
+            _mcp_target(server),
+            Text("启用" if enabled else "未启用", style="green" if enabled else "yellow"),
+        )
+    console.print(table)
+    console.print(Text(f"配置文件：{user_config_path()}", style="dim"))
+    if note:
+        console.print(Text(note, style="dim"))
+
+
+def _mcp_kind(server: object) -> str:
+    """连接方式：远程按 `transport` 或 url 判定，其余视为本地进程。"""
+    if not isinstance(server, dict):
+        return "?"
+    if server.get("url"):
+        return str(server.get("transport") or "http")
+    return "stdio"
+
+
+def _mcp_target(server: object) -> str:
+    """一行展示启动命令或服务地址。"""
+    if not isinstance(server, dict):
+        return str(server)
+    if server.get("url"):
+        return str(server["url"])
+    command = str(server.get("command") or "")
+    args = server.get("args") or []
+    if isinstance(args, str):
+        args = args.split()
+    return " ".join([command, *(str(arg) for arg in args)]) if args else command
+
+
 def print_mcp_status(
     handle: McpToolHandle,
     *,
@@ -599,18 +676,9 @@ def print_mcp_status(
             Text.assemble((f"{ICON_STEP} ", "bold cyan"), ("MCP 服务", "bold"), (" · 未启用", "yellow"))
         )
         console.print(Text(f"已配置 {len(servers)} 个：{names}", style="dim"))
-        console.print(Text("启用：运行 `gaca init` → MCP 工具 → 开启。", style="dim"))
-        return
-
-    if handle.error:
         console.print(
-            Text.assemble(
-                (f"{ICON_FAIL} ", "bold red"), ("MCP 服务", "bold"), (" · 启动失败", "yellow")
-            )
+            Text("启用：`gaca init` → MCP 工具；或 `gaca mcp add` 添加服务时自动开启。", style="dim")
         )
-        if servers:
-            console.print(Text(f"已配置 {len(servers)} 个：{names}", style="dim"))
-        console.print(Text(handle.error, style="dim"))
         return
 
     if not servers:
@@ -619,7 +687,17 @@ def print_mcp_status(
                 (f"{ICON_STEP} ", "bold cyan"), ("MCP 服务", "bold"), (" · 已启用，未配置服务", "yellow")
             )
         )
-        console.print(Text("添加：运行 `gaca init` → MCP 工具 → 添加服务。", style="dim"))
+        console.print(Text("添加：运行 `gaca mcp add <名称> <命令或地址>`。", style="dim"))
+        return
+
+    if handle.error:
+        console.print(
+            Text.assemble(
+                (f"{ICON_FAIL} ", "bold red"), ("MCP 服务", "bold"), (" · 启动失败", "yellow")
+            )
+        )
+        console.print(Text(f"已配置 {len(servers)} 个：{names}", style="dim"))
+        console.print(Text(handle.error, style="dim"))
         return
 
     console.print(
@@ -633,6 +711,8 @@ def print_mcp_status(
         tools = handle.tool_names.get(server, ())
         if tools:
             state = Text(f"{ICON_OK} 已连接 · {len(tools)} 个工具", style="green")
+        elif reason := handle.failed.get(server):
+            state = Text(f"{ICON_FAIL} 无工具 · {reason}", style="yellow")
         else:
             state = Text(f"{ICON_FAIL} 无工具", style="yellow")
         console.print(Text.assemble((f"  {server} ", "cyan"), state))

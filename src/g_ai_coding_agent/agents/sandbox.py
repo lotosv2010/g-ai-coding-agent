@@ -16,6 +16,7 @@ from typing import Any
 from deepagents.backends import FilesystemBackend
 from deepagents.backends.protocol import ExecuteResponse, SandboxBackendProtocol
 
+from g_ai_coding_agent.config.defaults import DEFAULT_APPROVAL, EXECUTE_TIMEOUT_SECONDS
 from g_ai_coding_agent.runtime import Executor, ExecutorError, requires_approval
 
 __all__ = ["MAX_OUTPUT_CHARS", "SandboxExecBackend", "build_execute_interrupt_on"]
@@ -35,7 +36,7 @@ class SandboxExecBackend(FilesystemBackend, SandboxBackendProtocol):
         root_dir: str,
         *,
         executor: Executor,
-        timeout: int = 120,
+        timeout: int = EXECUTE_TIMEOUT_SECONDS,
         max_output_chars: int = MAX_OUTPUT_CHARS,
         virtual_mode: bool = True,
     ) -> None:
@@ -73,13 +74,13 @@ class SandboxExecBackend(FilesystemBackend, SandboxBackendProtocol):
 
 
 def build_execute_interrupt_on(
-    *, workdir: str, approval: str = "dangerous"
+    *, workdir: str, approval: str = DEFAULT_APPROVAL
 ) -> dict[str, Any] | None:
     """构造 `create_deep_agent(interrupt_on=...)` 的配置；`never` 时返回 None。
 
     `when` 在中断与恢复时各调一次，因此只读命令字符串（`requires_approval` 是纯函数）。
     """
-    policy = (approval or "dangerous").strip().lower()
+    policy = (approval or DEFAULT_APPROVAL).strip().lower()
     if policy == "never":
         return None
 

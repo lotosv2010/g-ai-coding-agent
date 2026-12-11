@@ -85,6 +85,19 @@ pwsh -File scripts/setup-sandbox.ps1     # 初始化 Lima 沙盒（后续阶段�
 - 第三方托管 MCP 需要 `fastmcp.Client(transport, mode="legacy")`，否则会卡在协议协商。
 - LangChain 侧用 `langchain.mcp.MCPAdapter`（来自 `langchain[mcp]` extra），不是 `langchain-mcp-adapters`。
 - 带鉴权头的远程 MCP 用 `StreamableHttpTransport(url, headers={...})`。
+- `npx @scope/pkg@latest` 首次运行要在 initialize 之前下载包，冷缓存时表现为 `MCPError: Connection closed`
+  （子进程还没吐出 JSON-RPC 就退出），第二次就正常。标准化写法是钉版本 + `-y`：
+  `npx -y @playwright/mcp@0.0.87`；`@latest` 既不可复现也会在每次升级后重演一次冷启动。
+- 多服务合成 `MCPConfigTransport` 时，`fastmcp.server.providers.proxy` 对每个已连接后端打一条
+  INFO「Proxy detected connected client…」，是噪音不是错误。`mcps/client.py` 连上前把该 logger
+  提到 WARNING；真正的失败仍以 `MCPError` 异常抛出。
+- 连不上的后端由 `fastmcp.client.transports.config` 打一条 `warning` 且带 `exc_info=True`，
+  多服务时整屏 Rich traceback。`mcps/client.py` 用 `_ConnectFailureCollector` 过滤器拦下，
+  只保留「服务名 + 最内层异常文案」写入 `McpToolHandle.failed`；`__cause__` 链里的
+  `ExceptionGroup` 文本是「unhandled errors in a TaskGroup」，真正的原因要取 `.exceptions[-1]`。
+- GitHub 托管 MCP（`https://api.githubcopilot.com/mcp/`）返回 `401 unauthorized: token authentication failed`
+  时先数 token 长度：fine-grained PAT 是 `github_pat_` + 22 + `_` + 59（约 93 字符），
+  被截断的 token 也能通过配置校验，只有真连时才炸。客户端只表现为 `MCPError: Server returned an error response`。
 
 ## Lima
 
@@ -130,6 +143,9 @@ pwsh -File scripts/setup-sandbox.ps1     # 初始化 Lima 沙盒（后续阶段�
   `GAI_THINKING_BUDGET_TOKENS`（最低按 1024 处理）；OpenAI 兼容的推理模型自己就会吐
   `reasoning_content`，无需配置。
 - 向导的 API Key 走 `getpass`：管道或重定向输入时在 Windows 会阻塞，需在真实终端运行。
+- `cli/terminal.read_key()` 假定调用方**已切 raw 模式**（POSIX 下行缓冲开着时方向键读不到）。
+  凡是按键循环（`select()`、`prompt.read_line()`）都必须用 `with raw_mode():` 包住整个循环，
+  不要只包单次读取。Windows 侧 `raw_mode()` 是空实现，`msvcrt` 逐键读取不需要预处理。
 
 ## 配置
 
@@ -138,8 +154,6 @@ pwsh -File scripts/setup-sandbox.ps1     # 初始化 Lima 沙盒（后续阶段�
   不要依赖 `.env`；配置走 `GAI_*` 环境变量或 `~/.gaca/config.json` / `.gaca/config.json`。
 - 项目级配置跟随**项目根**（`set_project_root()`），不是 `Path.cwd()`；`get_settings()` 有 `lru_cache`，
   改变项目根后必须 `cache_clear()`，否则仍读到上一个项目的配置。
-- `gaca migrate` 在 Windows 上若 `sessions.db` 被另一个进程/终端占用，`Path.replace` 会抛
-  `PermissionError`；此时只提示关闭其他 `gaca` 再试，绝不删除源库。迁移是显式命令，不在启动时自动执行。
 - `debug` 不是日志级别开关：它经 `create_deep_agent(debug=)` 传给 `graph.compile(debug=)`，
   langgraph 据此把 `print_mode` 设成 `["updates", "values"]` 并直接 `print` 原始状态到 stdout。
   与 `logging` 无关，调它不会让 logger 变详细（`--trace` 是另一条渲染路径，也不读它）。

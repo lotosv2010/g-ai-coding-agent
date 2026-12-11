@@ -22,15 +22,12 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
-from g_ai_coding_agent.config import resolve_session_db
-
 __all__ = [
     "CheckpointerHandle",
     "SessionMeta",
     "SessionStore",
     "new_thread_id",
     "open_checkpointer",
-    "resolve_db_path",
 ]
 
 #: 首条用户输入截断长度，避免超长粘贴撑爆列表展示。
@@ -60,17 +57,6 @@ ON CONFLICT(thread_id) DO UPDATE SET
 def new_thread_id() -> str:
     """生成会话 id：UUIDv7 时间有序，便于按 `updated_at` 排序与肉眼排序。"""
     return str(uuid7())
-
-
-def resolve_db_path(
-    raw: Path | None, *, state_dir: Path, project_root: Path
-) -> Path | None:
-    """解析会话库：缺省落在项目状态目录，相对路径按项目根，`:memory:` 走内存库。
-
-    规则集中在 `config.layout.resolve_session_db`，这里只保留一个名字以兼容旧调用点；
-    新代码应直接用 `RuntimePaths.session_db`。
-    """
-    return resolve_session_db(raw, state_dir=state_dir, project_root=project_root)
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,10 +130,6 @@ class SessionStore:
         row = await cursor.fetchone()
         await cursor.close()
         return _to_meta(row) if row else None
-
-    async def latest(self) -> SessionMeta | None:
-        rows = await self.list(limit=1)
-        return rows[0] if rows else None
 
     async def list(self, limit: int = 20) -> list[SessionMeta]:
         # 同一秒内建多个会话时按 thread_id（uuid7，时间有序）兜底排序。
