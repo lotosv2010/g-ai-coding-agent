@@ -110,6 +110,9 @@ tools = await adapter.list_tools()
   `McpToolHandle.failed`。REPL 启动时用 `failure_note` 打一行「连接失败，已跳过」，
   `/mcp` 在对应服务下显示原因。全部后端都连不上时不抛错，只是工具数为 0、`failed`
   列出全部服务；`error` 只在配置解析 / import 等启动期异常时出现，里面也带上明细。
+- SDK 的错误文案不带排查方向：`Connection closed` 与 `Server returned an error response`
+  这两种在原文后追加一句提示（`mcps/client.py::_REASON_HINTS`），启动提示与 `/mcp` 同时生效；
+  其余文案原样保留。
 
 ## 向导
 

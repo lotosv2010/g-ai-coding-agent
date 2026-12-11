@@ -86,6 +86,20 @@ def _brief_reason(exc: BaseException | None) -> str:
     return (str(exc).strip() if exc is not None else "") or "未知错误"
 
 
+#: SDK 的错误文案不带排查方向；命中时在原文后追加一句提示，其余文案原样保留。
+_REASON_HINTS = {
+    "Connection closed": "服务进程启动后即退出，常见于首次运行需下载包、Node 版本不符或命令不存在",
+    "Server returned an error response": "远程服务返回 4xx/5xx，常见于鉴权头（token）无效、过期或不完整",
+}
+
+
+def _failure_reason(exc: BaseException | None) -> str:
+    """连接失败的汇报文案：最内层异常文案，命中 `_REASON_HINTS` 时追加排查方向。"""
+    brief = _brief_reason(exc)
+    hint = _REASON_HINTS.get(brief)
+    return f"{brief}，{hint}" if hint else brief
+
+
 class _ConnectFailureCollector(logging.Filter):
     """收集 `MCPConfigTransport` 的「连接失败，已跳过」告警并拦下记录。
 
@@ -103,7 +117,7 @@ class _ConnectFailureCollector(logging.Filter):
         if not record.getMessage().startswith(self._PREFIX):
             return True
         name = str(record.args[0]) if record.args else "?"
-        self.failed[name] = _brief_reason(record.exc_info[1] if record.exc_info else None)
+        self.failed[name] = _failure_reason(record.exc_info[1] if record.exc_info else None)
         return False
 
 
