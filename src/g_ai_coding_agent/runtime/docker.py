@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from g_ai_coding_agent.config.defaults import DOCKER_IMAGE
@@ -42,7 +44,14 @@ class DockerExecutor:
     workdir: str = field(default=CONTAINER_WORKDIR)
     name: str = "docker"
 
-    def run(self, command: str, *, timeout: int) -> ExecResult:
+    def run(
+        self,
+        command: str,
+        *,
+        timeout: int,
+        on_output: Callable[[str], None] | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> ExecResult:
         args = ["docker", "run", "--rm", "-i"]
         user = _host_user()
         if user:
@@ -57,4 +66,4 @@ class DockerExecutor:
             "-c",
             command,
         ]
-        return run_capture(args, timeout=timeout)
+        return run_capture(args, timeout=timeout, on_output=on_output, cancel_event=cancel_event)

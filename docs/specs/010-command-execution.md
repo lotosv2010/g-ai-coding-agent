@@ -23,6 +23,8 @@
 | 命令路径 | 不改写命令，靠系统提示说明 workdir = 工作区根 | 正则改写 shell 字符串不可靠 |
 | 审批 | `interrupt_on` + `is_dangerous()` 启发式 | 只对危险命令弹，不是每条都弹 |
 | 非交互 | 系统提示写死 `--template vue` 等非交互参数 | 执行器无 PTY，`stdin=DEVNULL` |
+| 输出回显 | 行增量经 LangGraph `custom` 流实时打到终端 | 模型仍一次性拿完整结果；长任务/安装过程可见，不必等结束 |
+| 终止 | 超时与 Ctrl+C 都杀整个进程树（POSIX `killpg`，Windows `taskkill /F /T`） | 只杀顶层 `cmd.exe` 会残留子进程 |
 
 ## 分层
 
@@ -43,6 +45,7 @@ class SandboxExecBackend(FilesystemBackend, SandboxBackendProtocol):
     def __init__(self, root_dir, *, executor, timeout=120, virtual_mode=True)
     def execute(self, command, *, timeout=None) -> ExecuteResponse
     async def aexecute(self, command, *, timeout=None)  # asyncio.to_thread
+    def cancel(self) -> None        # CLI 的 Ctrl+C 路径调用，置位后执行线程终止进程树
     @property
     def id(self) -> str
 ```
@@ -50,7 +53,9 @@ class SandboxExecBackend(FilesystemBackend, SandboxBackendProtocol):
 - 文件方法全部沿用 `FilesystemBackend`，落到宿主机 `root_dir`。
 - `supports_execution()` 因多继承而为 True → deepagents 不再过滤 `execute`，工具自动出现。
 - 输出超过 `max_output_bytes`（100_000）时截断，末尾提示「用 `read_file` 查看落盘日志」。
-- `TimeoutExpired` 转成 `exit_code=124`。
+- `TimeoutExpired` 转成 `exit_code=124`；用户中断转成 `exit_code=130`，输出尾部注明「命令已被用户中断」。
+- 执行中每行输出经 `get_stream_writer()` 推 `{"kind": "exec-output", "delta": line}`；
+  未开 `custom` 流时 writer 是 no-op，命令结果不受影响。
 
 ## 执行器抽象
 
@@ -58,14 +63,23 @@ class SandboxExecBackend(FilesystemBackend, SandboxBackendProtocol):
 
 ```python
 @dataclass(frozen=True, slots=True)
-class ExecResult:      output: str; exit_code: int; truncated: bool
+class ExecResult:      output: str; exit_code: int; truncated: bool; cancelled: bool = False
 @dataclass(frozen=True, slots=True)
 class ExecutorStatus:  kind: str; workdir: str; detail: str
-class Executor(Protocol):  name: str; workdir: str; def run(command, *, timeout) -> ExecResult
+class Executor(Protocol):
+    name: str; workdir: str
+    def run(command, *, timeout, on_output=None, cancel_event=None) -> ExecResult
 @dataclass(frozen=True, slots=True)
 class ResolvedExecutor: executor: Executor | None; status: ExecutorStatus
 def resolve_executor(settings, paths) -> ResolvedExecutor
 ```
+
+`run_capture` 用 `Popen` + 单读线程按行收集，stderr 并入 stdout 保持真实时序；
+主线程轮询 `proc.wait(0.1)`，同时检查 `cancel_event` 与 deadline：
+
+- POSIX：`start_new_session=True`，`os.killpg(os.getpgid(pid), SIGKILL)`；
+- Windows：`CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`，`taskkill /F /T /PID <pid>`；
+- 终止后把已读到的部分输出一并返回，不丢前半段日志。
 
 探测规则：
 
@@ -117,10 +131,13 @@ def resolve_executor(settings, paths) -> ResolvedExecutor
 
 ## REPL 中断
 
-- 中断在 `stream_mode=["messages","tools"]` 下不作为流事件出现，只能靠 `aget_state(config).interrupts` 读取。
+- 审批中断在 `stream_mode=["messages","tools","custom"]` 下不作为流事件出现，只能靠
+  `aget_state(config).interrupts` 读取；`custom` 那一项只承载命令输出的实时回显。
 - 拒绝也走 `Command(resume={"decisions": [{type: "reject", ...}]})`，由 HITL 补一条失败的 `ToolMessage`，
   历史保持合法。
 - 用户 Ctrl+C / Esc 取消审批时同样发 reject，并标记本轮 `pending_redo`。
+- 生成过程中 Ctrl+C：先 `AgentBundle.execution.cancel()` 终止正在跑的进程树，再回退本轮；
+  命令以 `exit_code=130` 结束，输出尾部标注「命令已被用户中断」。
 
 ## 会话库冲突
 
@@ -140,3 +157,7 @@ def resolve_executor(settings, paths) -> ResolvedExecutor
 8. 越界写（`/tmp/...`、`C:\temp\...`）弹审批并说明「路径不在工作区内」。
 9. 生成项目时命令带非交互参数，`npm create vite` 不卡在菜单。
 10. `GAI_SESSION_DB` 指回工作区 + 启用执行 → 启动失败并打印冲突提示，而不是 `NotImplementedError` 堆栈。
+11. 执行 `python -c "import time; [print(i, flush=True) for i in range(3)]"`：终端逐行出现
+    `│ 0`、`│ 1`、`│ 2`，而不是等命令结束才一次性出现；`--trace` 模式同样实时。
+12. 执行 `python -c "import time; time.sleep(60)"` 后 Ctrl+C：命令立即结束、REPL 回退本轮、
+    `/sandbox` 之后仍可用；Windows 上任务管理器无残留子进程。

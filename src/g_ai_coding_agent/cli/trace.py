@@ -27,6 +27,7 @@ from .render import (
     chunk_text,
     console,
     print_event,
+    print_exec_output,
     print_markdown,
     tool_line,
 )
@@ -82,6 +83,8 @@ class TraceRenderer:
         self._pending: list[str] = []
         # 思考内容不回放给模型，也不参与「最终回答」的判定，流到即打。
         self._thinking = ReasoningStream()
+        # `custom` 流给的是行增量，偶尔最后一行没有换行符，先攒着等下一次。
+        self._exec_pending = ""
 
     def on_model_chunk(self, chunk: Any, meta: dict[str, Any]) -> None:
         """模型节点收到 token：步骤切换时先收尾上一段，再打步骤标题。"""
@@ -135,9 +138,24 @@ class TraceRenderer:
             line.append(f" · {self._elapsed(call_id):.2f}s", style="dim red")
             console.print(line)
 
+    def on_exec_output(self, payload: Any) -> None:
+        """`custom` 流的命令输出增量：按行打成缩进的灰色行，与普通模式一致。"""
+        if not isinstance(payload, dict) or payload.get("kind") != "exec-output":
+            return
+        delta = payload.get("delta")
+        if not isinstance(delta, str) or not delta:
+            return
+        self._exec_pending += delta
+        while "\n" in self._exec_pending:
+            line, self._exec_pending = self._exec_pending.split("\n", 1)
+            print_exec_output(line)
+
     def finish(self) -> None:
         """本轮收尾：最后一段模型文本作为最终回答，然后一行灰色统计。"""
         self._thinking.finish()
+        if self._exec_pending:
+            print_exec_output(self._exec_pending)
+            self._exec_pending = ""
         self._flush(intermediate=False)
         parts = [f"{self._steps} 步"]
         if self._call_count:

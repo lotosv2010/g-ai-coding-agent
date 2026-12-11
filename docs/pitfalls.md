@@ -125,6 +125,13 @@ pwsh -File scripts/setup-sandbox.ps1     # 初始化 Lima 沙盒（后续阶段�
 - 命令体走 base64 + `encoding="utf-8", errors="replace"`；`stdin=DEVNULL`（没有 PTY）。
   脚手架会因此进交互菜单卡到超时，系统提示里必须给非交互写法（`-- --template vue`、`--yes`）。
 - 超时转 `exit_code=124`；输出超过上限要截断并提示改用落盘日志 + `read_file`。
+- Windows 上 `proc.kill()` 只结束 `cmd.exe`，它拉起的 `node.exe` / `timeout.exe` 会残留。
+  必须 `Popen(creationflags=CREATE_NEW_PROCESS_GROUP)` 后用 `taskkill /F /T /PID <pid>` 杀整棵树；
+  POSIX 对应 `start_new_session=True` + `os.killpg(os.getpgid(pid), SIGKILL)`。
+- `langgraph.config.get_stream_writer()` 只在 `stream_mode` 含 `"custom"` 且处于图上下文时可用：
+  未开 `custom` 时返回空操作 writer，不在图内（如单测直接调 `execute`）会抛异常。取值必须 try 兜底，
+  推送也要 try/except，流坏了不能影响命令本身。
+- `aexecute` 走 `asyncio.to_thread`，contextvars 会随之复制，所以 `execute()` 里取的 writer 在工具线程中仍有效。
 
 ## 编码
 

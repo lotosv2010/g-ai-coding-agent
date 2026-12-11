@@ -46,6 +46,7 @@ from .render import (
     print_banner,
     print_error,
     print_event,
+    print_exec_output,
     print_incomplete_turn,
     print_info,
     print_markdown,
@@ -443,7 +444,12 @@ class _Session:
         except ProviderConfigError as exc:
             self._fail(str(exc), pre_turn_id)
         except KeyboardInterrupt:
-            self._fail("已中断本轮生成；下一轮从本轮之前继续。", pre_turn_id)
+            # 正在跑的命令先终止进程树，否则 Ctrl+C 只是放弃等待、子进程仍在后台。
+            if self.bundle.execution is not None:
+                self.bundle.execution.cancel()
+                self._fail("已中断本轮生成，正在执行的命令已终止；下一轮从本轮之前继续。", pre_turn_id)
+            else:
+                self._fail("已中断本轮生成；下一轮从本轮之前继续。", pre_turn_id)
         except Exception as exc:  # noqa: BLE001 - 网络或供应商错误不该终止整个会话
             self._fail(f"请求失败：{exc}", pre_turn_id)
         else:
@@ -508,6 +514,7 @@ class _Session:
         # trace 模式本身一直在输出，再叠一个 spinner 只会互相打架。
         busy = None if trace is not None else self.spinner
         printer = None if trace is not None else _Printer(busy)
+        echo = None if trace is not None else _ExecEcho(printer, busy)
         tool_names: dict[str, str] = {}
         if busy is not None:
             busy.start("boondoggling")
@@ -517,7 +524,8 @@ class _Session:
             self.bundle.agent.astream(
                 agent_input,
                 config=config,
-                stream_mode=["messages", "tools"],
+                # custom：`execute` 通过 `get_stream_writer()` 推的命令输出增量。
+                stream_mode=["messages", "tools", "custom"],
                 # 每步落盘：进程被杀也能续接，代价是略慢。
                 durability="sync",
             ),
@@ -543,7 +551,14 @@ class _Session:
                         _handle_tool_event(payload, tool_names)
                         if busy is not None:
                             busy.start(_busy_text(payload))
+                elif mode == "custom":
+                    if trace is not None:
+                        trace.on_exec_output(payload)
+                    elif echo is not None:
+                        echo.feed(payload)
         finally:
+            if echo is not None:
+                echo.flush()
             if busy is not None:
                 busy.stop()
             if printer is not None:
@@ -601,6 +616,45 @@ def _busy_text(payload: Any) -> str:
     if isinstance(payload, dict) and payload.get("event") == "tool-started":
         return f"running {payload.get('tool_name') or 'tool'}"
     return "boondoggling"
+
+
+class _ExecEcho:
+    """把 `custom` 流的命令输出增量按行打成缩进的灰行。
+
+    输出与模型文本争同一段终端：落屏前先收尾模型缓冲，每行前后暂停/恢复等待提示，
+    避免 spinner 与输出行互相覆盖。
+    """
+
+    def __init__(self, printer: _Printer | None, busy: Spinner | None) -> None:
+        self._printer = printer
+        self._busy = busy
+        self._pending = ""
+
+    def feed(self, payload: Any) -> None:
+        if not isinstance(payload, dict) or payload.get("kind") != "exec-output":
+            return
+        delta = payload.get("delta")
+        if not isinstance(delta, str) or not delta:
+            return
+        self._pending += delta
+        while "\n" in self._pending:
+            line, self._pending = self._pending.split("\n", 1)
+            self._emit(line)
+
+    def flush(self) -> None:
+        """命令结束时最后一行可能没有换行符，收尾时补打。"""
+        if self._pending:
+            self._emit(self._pending)
+            self._pending = ""
+
+    def _emit(self, text: str) -> None:
+        if self._printer is not None:
+            self._printer.flush()
+        if self._busy is not None:
+            self._busy.stop()
+        print_exec_output(text)
+        if self._busy is not None:
+            self._busy.start("running execute")
 
 
 def _handle_tool_event(payload: Any, names: dict[str, str]) -> None:

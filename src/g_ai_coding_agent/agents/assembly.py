@@ -128,6 +128,8 @@ class AgentBundle:
     label: str
     #: 命令执行器的解析结果；`GAI_EXECUTOR=off` 或环境不可用时 `status.kind` 为 `off`。
     sandbox: ResolvedExecutor | None = None
+    #: 执行后端句柄；CLI 用它终止正在运行的命令（`GAI_EXECUTOR=off` 时为 None）。
+    execution: SandboxExecBackend | None = None
 
 
 def _protect_session_db(paths: RuntimePaths) -> list[FilesystemPermission]:
@@ -256,6 +258,7 @@ def build_agent(
     interrupt_on: dict[str, Any] | None = None
     workdir: str | None = None
     sandbox_state: ResolvedExecutor | None = None
+    execution: SandboxExecBackend | None = None
 
     if backend is None:
         paths = paths or resolve_runtime_paths(settings=settings, workspace_arg=None)
@@ -276,6 +279,9 @@ def build_agent(
             executor=executor,
             timeout=int(settings.execute_timeout_seconds or EXECUTE_TIMEOUT_SECONDS),
         )
+        # 显式传入的后端不保证带执行能力，只有这里自建时才把句柄带回 CLI。
+        if isinstance(backend.default, SandboxExecBackend):
+            execution = backend.default
         tools, middleware, memory_sources = _memory_parts(settings, paths, backend)
         if memory_sources is not None:
             permissions.append(SOUL_DENY)
@@ -310,5 +316,9 @@ def build_agent(
         raise AgentBuildError(f"智能体装配失败：{exc}") from exc
 
     return AgentBundle(
-        agent=agent, model=model, label=f"{provider}:{model_id}", sandbox=sandbox_state
+        agent=agent,
+        model=model,
+        label=f"{provider}:{model_id}",
+        sandbox=sandbox_state,
+        execution=execution,
     )

@@ -10,9 +10,13 @@
 
 from __future__ import annotations
 
+import os
+import signal
 import subprocess
 import sys
-from collections.abc import Sequence
+import threading
+import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -32,6 +36,8 @@ __all__ = [
 
 #: Windows 下隐藏子进程控制台窗口；POSIX 上不存在，取 0 不影响调用。
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+#: Windows 下让子进程成为新进程组组长，`taskkill /T` 才能连带后代一起结束。
+CREATE_NEW_PROCESS_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +47,8 @@ class ExecResult:
     output: str
     exit_code: int
     truncated: bool = False
+    #: 是否由 `cancel_event` 主动终止（区别于自然退出与超时）。
+    cancelled: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +65,9 @@ class Executor(Protocol):
 
     `name` / `workdir` 声明为只读属性，这样 `@dataclass(frozen=True)` 的实现
     （字段在类型层面是只读的）也能满足协议。
+
+    `on_output` 按行回调增量输出（用于终端回显）；`cancel_event` 置位时终止进程树。
+    两者都可选，不传时行为与一次性收集完全一致。
     """
 
     @property
@@ -65,7 +76,14 @@ class Executor(Protocol):
     @property
     def workdir(self) -> str: ...
 
-    def run(self, command: str, *, timeout: int) -> ExecResult: ...
+    def run(
+        self,
+        command: str,
+        *,
+        timeout: int,
+        on_output: Callable[[str], None] | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> ExecResult: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,35 +113,122 @@ def run_capture(
     cwd: str | Path | None = None,
     timeout: int,
     shell: bool = False,
+    on_output: Callable[[str], None] | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> ExecResult:
     """跑子进程并合并 stdout / stderr；超时转成 `exit_code=124`（与 GNU timeout 一致）。
 
     统一约定：UTF-8 解码 + 替换非法字节、`stdin=DEVNULL`（执行器无 PTY，交互命令必须靠
     非交互参数）、Windows 隐藏控制台窗口。可执行文件缺失抛 `ExecutorError`。
+
+    `on_output` 按行回调增量输出（只在出现换行时触发，进度条这类不换行的输出不回调）；
+    `cancel_event` 置位或超时时终止**整个进程树**（POSIX 进程组 / Windows `taskkill /T`），
+    已产生的输出照常返回。
     """
-    kwargs: dict[str, Any] = {"stdin": subprocess.DEVNULL}
+    kwargs: dict[str, Any] = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.STDOUT,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "bufsize": 1,
+    }
     if sys.platform == "win32":
-        kwargs["creationflags"] = CREATE_NO_WINDOW
+        kwargs["creationflags"] = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+    else:
+        # 自成进程组，终止时能连带所有后代。
+        kwargs["start_new_session"] = True
     try:
-        completed = subprocess.run(
+        proc = subprocess.Popen(
             args,
             cwd=None if cwd is None else str(cwd),
-            capture_output=True,
-            check=False,
-            timeout=max(int(timeout), 1),
             shell=shell,
             **kwargs,
         )
-    except subprocess.TimeoutExpired as exc:
-        output = decode_output(exc.stdout) + decode_output(exc.stderr)
-        output = output.rstrip()
-        suffix = f"[命令超时：超过 {timeout} 秒被终止]"
-        return ExecResult(output=f"{output}\n{suffix}" if output else suffix, exit_code=124)
     except FileNotFoundError as exc:
         raise ExecutorError(str(exc)) from exc
 
-    output = (decode_output(completed.stdout) + decode_output(completed.stderr)).strip()
-    return ExecResult(output=output, exit_code=completed.returncode)
+    chunks: list[str] = []
+
+    def _read() -> None:
+        stream = proc.stdout
+        if stream is None:
+            return
+        for line in stream:
+            chunks.append(line)
+            if on_output is not None:
+                try:
+                    on_output(line)
+                except Exception:  # noqa: BLE001, S110 - 回调失败不能中断读取
+                    pass
+
+    reader = threading.Thread(target=_read, name="run-capture-reader", daemon=True)
+    reader.start()
+
+    limit = max(int(timeout), 1)
+    deadline = time.monotonic() + limit
+    timed_out = False
+    cancelled = False
+    while True:
+        try:
+            proc.wait(timeout=0.1)
+            break
+        except subprocess.TimeoutExpired:
+            pass
+        if cancel_event is not None and cancel_event.is_set():
+            cancelled = True
+            break
+        if time.monotonic() >= deadline:
+            timed_out = True
+            break
+
+    if timed_out or cancelled:
+        _terminate(proc)
+
+    reader.join(timeout=5)
+    output = "".join(chunks).rstrip()
+    if cancelled:
+        suffix = "[命令已被用户中断]"
+        return ExecResult(
+            output=f"{output}\n{suffix}" if output else suffix,
+            exit_code=130,
+            cancelled=True,
+        )
+    if timed_out:
+        suffix = f"[命令超时：超过 {timeout} 秒被终止]"
+        return ExecResult(output=f"{output}\n{suffix}" if output else suffix, exit_code=124)
+    return ExecResult(output=output, exit_code=proc.returncode if proc.returncode is not None else -1)
+
+
+def _terminate(proc: subprocess.Popen[str]) -> None:
+    """结束子进程及其全部后代；先杀进程树，失败再退回 `proc.kill()`。
+
+    `proc.kill()` 只结束直接子进程：Windows 上那通常是 `cmd.exe`，POSIX 上
+    紧跟的 `sh -c` 后代同样会残留。因此需要用进程组（POSIX）或 `taskkill /T`（Windows）。
+    """
+    if proc.poll() is not None:
+        return
+    if sys.platform == "win32":
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True,
+                check=False,
+                creationflags=CREATE_NO_WINDOW,
+                timeout=10,
+            )
+        except (OSError, subprocess.SubprocessError):
+            proc.kill()
+    else:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            proc.kill()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
 
 
 def resolve_executor(settings: Any, paths: Any) -> ResolvedExecutor:

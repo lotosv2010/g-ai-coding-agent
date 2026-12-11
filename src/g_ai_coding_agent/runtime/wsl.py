@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import base64
 import shlex
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -66,7 +68,14 @@ class WslExecutor:
     distro: str | None = None
     name: str = "wsl"
 
-    def run(self, command: str, *, timeout: int) -> ExecResult:
+    def run(
+        self,
+        command: str,
+        *,
+        timeout: int,
+        on_output: Callable[[str], None] | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> ExecResult:
         body = f"cd {shlex.quote(self.workdir)} && {command}"
         encoded = base64.b64encode(body.encode("utf-8")).decode("ascii")
         script = f"echo {encoded} | base64 -d | bash"
@@ -74,4 +83,4 @@ class WslExecutor:
         if self.distro:
             args += ["-d", self.distro]
         args += ["-e", "bash", "-c", script]
-        return run_capture(args, timeout=timeout)
+        return run_capture(args, timeout=timeout, on_output=on_output, cancel_event=cancel_event)

@@ -8,6 +8,8 @@ Windows 上 `C:\\Windows\\System32\\bash.exe` 会静默把命令转发进 WSL，
 from __future__ import annotations
 
 import sys
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from .executor import ExecResult, run_capture
@@ -22,7 +24,27 @@ class HostExecutor:
     workdir: str
     name: str = "host"
 
-    def run(self, command: str, *, timeout: int) -> ExecResult:
+    def run(
+        self,
+        command: str,
+        *,
+        timeout: int,
+        on_output: Callable[[str], None] | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> ExecResult:
         if sys.platform == "win32":
-            return run_capture(command, cwd=self.workdir, timeout=timeout, shell=True)
-        return run_capture(["/bin/sh", "-c", command], cwd=self.workdir, timeout=timeout)
+            return run_capture(
+                command,
+                cwd=self.workdir,
+                timeout=timeout,
+                shell=True,
+                on_output=on_output,
+                cancel_event=cancel_event,
+            )
+        return run_capture(
+            ["/bin/sh", "-c", command],
+            cwd=self.workdir,
+            timeout=timeout,
+            on_output=on_output,
+            cancel_event=cancel_event,
+        )

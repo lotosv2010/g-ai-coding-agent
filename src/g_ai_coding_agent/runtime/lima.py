@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import base64
 import shlex
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from g_ai_coding_agent.config.defaults import LIMA_INSTANCE
@@ -29,9 +31,16 @@ class LimaExecutor:
     instance: str = LIMA_INSTANCE
     name: str = "lima"
 
-    def run(self, command: str, *, timeout: int) -> ExecResult:
+    def run(
+        self,
+        command: str,
+        *,
+        timeout: int,
+        on_output: Callable[[str], None] | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> ExecResult:
         body = f"cd {shlex.quote(self.workdir)} && {command}"
         encoded = base64.b64encode(body.encode("utf-8")).decode("ascii")
         script = f"echo {encoded} | base64 -d | bash"
         args = ["limactl", "shell", self.instance, "--", "bash", "-c", script]
-        return run_capture(args, timeout=timeout)
+        return run_capture(args, timeout=timeout, on_output=on_output, cancel_event=cancel_event)

@@ -11,6 +11,8 @@
 from __future__ import annotations
 
 import asyncio
+import threading
+from collections.abc import Callable
 from typing import Any
 
 from deepagents.backends import FilesystemBackend
@@ -44,19 +46,38 @@ class SandboxExecBackend(FilesystemBackend, SandboxBackendProtocol):
         self.executor = executor
         self.timeout = timeout
         self.max_output_chars = max_output_chars
+        # 由 CLI 的 Ctrl+C 路径置位，执行线程轮询后终止进程树。
+        self._cancel = threading.Event()
 
     @property
     def id(self) -> str:
         return f"exec:{self.executor.name}"
 
+    def cancel(self) -> None:
+        """请求终止正在执行的命令；线程安全，可在信号处理路径调用。"""
+        self._cancel.set()
+
     def execute(self, command: str, *, timeout: int | None = None) -> ExecuteResponse:
-        """执行命令；超时与可执行文件缺失都转成普通结果，不向图里抛异常。"""
+        """执行命令；超时与可执行文件缺失都转成普通结果，不向图里抛异常。
+
+        每条行增量通过 LangGraph 的 `custom` 流回显到终端；没有开 `custom` 流时
+        `get_stream_writer()` 是空操作，命令本身不受影响。
+        """
         limit = self.timeout if timeout is None else int(timeout)
         limit = min(max(limit, 1), MAX_TIMEOUT_SECONDS)
+        self._cancel.clear()
+        writer = _stream_writer()
         try:
-            result = self.executor.run(command, timeout=limit)
+            result = self.executor.run(
+                command,
+                timeout=limit,
+                on_output=_line_writer(writer),
+                cancel_event=self._cancel,
+            )
         except ExecutorError as exc:
             return ExecuteResponse(output=f"执行环境不可用：{exc}", exit_code=127)
+        finally:
+            self._cancel.clear()
 
         output = result.output
         truncated = result.truncated
@@ -71,6 +92,30 @@ class SandboxExecBackend(FilesystemBackend, SandboxBackendProtocol):
 
     async def aexecute(self, command: str, *, timeout: int | None = None) -> ExecuteResponse:
         return await asyncio.to_thread(self.execute, command, timeout=timeout)
+
+
+def _stream_writer() -> Callable[[Any], None] | None:
+    """取当前图的 `custom` 流写入器；不在图内运行（如直接单测）时返回 None。"""
+    try:
+        from langgraph.config import get_stream_writer
+
+        return get_stream_writer()
+    except Exception:  # noqa: BLE001 - 无图上下文或旧版 LangGraph
+        return None
+
+
+def _line_writer(writer: Callable[[Any], None] | None) -> Callable[[str], None] | None:
+    """把一行增量推给 `custom` 流；流异常不能影响命令本身。"""
+    if writer is None:
+        return None
+
+    def _emit(line: str) -> None:
+        try:
+            writer({"kind": "exec-output", "delta": line})
+        except Exception:  # noqa: BLE001, S110 - 流异常不能影响命令本身
+            pass
+
+    return _emit
 
 
 def build_execute_interrupt_on(

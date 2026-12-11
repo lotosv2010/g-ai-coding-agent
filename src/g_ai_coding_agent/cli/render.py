@@ -498,6 +498,22 @@ def print_tool_error(name: str, message: str) -> None:
     )
 
 
+#: 命令执行输出前缀：竖线缩进，与智能体正文区分。
+_EXEC_PREFIX = "│ "
+
+
+def print_exec_output(text: str) -> None:
+    """命令执行的实时输出行：灰色、单行截断，长输出不会把终端刷乱。"""
+    console.print(
+        Text(
+            _EXEC_PREFIX + encodable_text(text.rstrip("\r\n")),
+            style="dim",
+            no_wrap=True,
+            overflow="ellipsis",
+        )
+    )
+
+
 def print_incomplete_turn() -> None:
     print_info("上次会话在生成中途退出，先继续未完成的那一轮。")
 
