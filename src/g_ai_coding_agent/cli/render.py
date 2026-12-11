@@ -19,7 +19,7 @@ from rich.table import Table
 from rich.text import Text
 
 if TYPE_CHECKING:
-    from g_ai_coding_agent.agents import MemoryStatus
+    from g_ai_coding_agent.agents import ExecutorStatus, MemoryStatus
 
 #: 主输出（stdout）；提示语也用同一个 Console，保证顺序。
 console = Console()
@@ -50,8 +50,13 @@ def package_version() -> str:
         return "dev"
 
 
-def print_banner(model_label: str, *, workspace: Path | None = None) -> None:
-    """启动时的欢迎页：左侧图标，右侧三行——版本、模型、工作区。"""
+def print_banner(
+    model_label: str,
+    *,
+    workspace: Path | None = None,
+    sandbox: ExecutorStatus | None = None,
+) -> None:
+    """启动时的欢迎页：左侧图标，右侧三行——版本、模型、工作区（+ 执行环境）。"""
     info = Text()
     info.append("gaca", style="bold cyan")
     info.append(f" v{package_version()}", style="dim")
@@ -61,6 +66,10 @@ def print_banner(model_label: str, *, workspace: Path | None = None) -> None:
     if workspace is not None:
         info.append("\n")
         info.append(str(workspace), style="dim")
+    # 未启用执行（off 或环境不可用）时不加这行，保持原来的三行欢迎页。
+    if sandbox is not None and sandbox.workdir and sandbox.kind != "off":
+        info.append("\n")
+        info.append(f"执行 {sandbox.kind} · {sandbox.workdir}", style="dim")
 
     grid = Table.grid(padding=(0, 2))
     grid.add_column(no_wrap=True, vertical="middle")
@@ -304,11 +313,40 @@ def print_memory_status(
     )
     console.print(
         Text(
-            f"项目记忆：{project_memory} · 本会话使用启动时的快照，"
-            "/new 或重启后重读",
+            f"项目记忆：{project_memory} · 本会话使用启动时的快照，/new 或重启后重读",
             style="dim",
         )
     )
+
+
+def print_sandbox_status(status: ExecutorStatus | None, *, approval: str) -> None:
+    """`/sandbox`：执行器、工作目录、审批模式与不可用原因。"""
+    if status is None or status.kind == "off":
+        console.print(Text.assemble(("命令执行", "bold"), (" · 关闭", "yellow")))
+        if status is not None and status.detail:
+            console.print(Text(status.detail, style="dim"))
+        console.print(
+            Text(
+                "文件工具仍可用。要启用：设 GAI_EXECUTOR=host（或 wsl / docker / lima）。",
+                style="dim",
+            )
+        )
+        return
+    if not status.workdir:
+        console.print(Text.assemble(("命令执行", "bold"), (f" · {status.kind} 不可用", "yellow")))
+        console.print(Text(status.detail, style="dim"))
+        return
+
+    console.print(Text.assemble(("命令执行", "bold"), (f" · {status.kind}", "cyan")))
+    console.print(Text(f"工作目录：{status.workdir}", style="dim"))
+    mode = {
+        "dangerous": "危险命令先确认",
+        "always": "每条命令都确认",
+        "never": "不确认（GAI_EXECUTE_APPROVAL=never）",
+    }.get(approval, approval)
+    console.print(Text(f"审批：{mode}", style="dim"))
+    if status.detail:
+        console.print(Text(status.detail, style="dim"))
 
 
 def format_local_time(iso_utc: str) -> str:

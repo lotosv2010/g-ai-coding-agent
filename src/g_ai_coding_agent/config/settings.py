@@ -27,9 +27,7 @@ class FileConfigSource(PydanticBaseSettingsSource):
     `.gaca/config.json`，而不是进程启动目录。
     """
 
-    def get_field_value(
-        self, field: FieldInfo, field_name: str
-    ) -> tuple[Any, str, bool]:
+    def get_field_value(self, field: FieldInfo, field_name: str) -> tuple[Any, str, bool]:
         # 取值在 `__call__` 中一次性完成，逐字段接口不使用。
         return None, field_name, False
 
@@ -98,6 +96,37 @@ class Settings(BaseSettings):
     memory_enabled: bool = Field(
         default=True,
         description="是否启用两层长期记忆（GAI_MEMORY_ENABLED）。",
+    )
+
+    executor: str = Field(
+        default="auto",
+        description="命令执行环境：auto / host / wsl / docker / lima / off（GAI_EXECUTOR）。",
+    )
+    execute_timeout_seconds: int = Field(
+        default=120,
+        description="单条命令的默认超时秒数；`execute` 工具可自行覆盖（GAI_EXECUTE_TIMEOUT_SECONDS）。",
+    )
+    execute_approval: str = Field(
+        default="dangerous",
+        description=(
+            "命令审批策略：dangerous（危险命令才弹）/ always / never（GAI_EXECUTE_APPROVAL）。"
+        ),
+    )
+    wsl_distro: str | None = Field(
+        default=None,
+        description="WSL 发行版名称；留空用默认发行版（GAI_WSL_DISTRO）。",
+    )
+    docker_image: str = Field(
+        default="node:22-bookworm",
+        description="docker 执行器使用的镜像（GAI_DOCKER_IMAGE）。",
+    )
+    lima_instance: str = Field(
+        default="gaca-sandbox",
+        description="lima 执行器使用的实例名（GAI_LIMA_INSTANCE）。",
+    )
+    lima_workdir: str | None = Field(
+        default=None,
+        description="lima 实例内的工作目录；留空用 /home/agent/workspace（GAI_LIMA_WORKDIR）。",
     )
 
     @classmethod

@@ -23,6 +23,7 @@ from langgraph.store.base import BaseStore
 
 from g_ai_coding_agent.config import RuntimePaths, Settings, get_settings, resolve_runtime_paths
 from g_ai_coding_agent.llm import build_chat_model, resolve_model
+from g_ai_coding_agent.runtime import Executor, ResolvedExecutor, resolve_executor
 from g_ai_coding_agent.tools.memory import build_remember_tool
 
 from .memory import (
@@ -32,6 +33,7 @@ from .memory import (
     ensure_memory_layout,
     memory_plan,
 )
+from .sandbox import SandboxExecBackend, build_execute_interrupt_on
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +44,7 @@ __all__ = [
     "build_agent",
 ]
 
-DEFAULT_SYSTEM_PROMPT = """你是一个本地运行的 AI 编程智能体。
+_BASE_SYSTEM_PROMPT = """你是一个本地运行的 AI 编程智能体。
 
 - 工作区是虚拟根 `/`（启动时会打印它在宿主机上的真实路径）。用文件工具
   （ls / read_file / write_file / edit_file / delete / glob / grep）读写其中的文件与子目录；
@@ -50,7 +52,7 @@ DEFAULT_SYSTEM_PROMPT = """你是一个本地运行的 AI 编程智能体。
 - 工作区初始为空，目录可能尚不存在（首次 `write_file` 时自动创建），此时 `ls` 报
   `path_not_found` 属正常。不要主动预建空目录或占位文件；等用户说明要做什么项目，
   再按需求建对应的目录结构与文件。
-- 工作区以外的路径会被拒绝；本阶段没有命令执行工具（execute），需要跑代码时说明原因，不要反复重试。
+{execution}
 - 长期记忆分两层：
   - `/global-memory/`：跨项目复用。`SOUL.md`（身份与语气）只读，`USER.md`（用户画像）可写。
   - `/memory/`：跟随当前项目。`AGENTS.md`（工作规则）、`TOOLS.md`（工具经验）、
@@ -58,6 +60,37 @@ DEFAULT_SYSTEM_PROMPT = """你是一个本地运行的 AI 编程智能体。
   零散记录用 `remember` 工具；稳定结论用 `edit_file` 写进 `/memory/MEMORY.md`，
   跨项目通用的用户偏好写 `/global-memory/USER.md`。
 - 回答用中文，命令、路径、代码保持原文。"""
+
+_EXECUTION_SECTION = """- 可以执行命令（`execute`），工作目录就是工作区根（执行环境里的真实路径：{workdir}），
+  直接用相对路径，如 `npm install`、`npm run build`、`pytest`。
+  - 文件工具里的虚拟路径 `/src/App.vue` 在 shell 里对应 `./src/App.vue`，不要写成 `/src/App.vue`。
+  - `/memory/`、`/global-memory/` 在 shell 里不可达，只能通过文件工具读写。
+  - 文件工具只能在工作区内读写；命令能访问宿主机，绝对路径一旦越出工作区会触发人工审批，
+    所以中间产物、日志都写在当前目录下，不要用 `/tmp`。
+  - 执行环境没有终端，不能交互。生成项目必须带非交互参数：
+    - Vite：`npm create vite@latest my-app -- --template vue`
+    - Next.js：`npx create-next-app@latest my-app --ts --eslint --app --no-src-dir --use-npm`
+    - 其余脚手架同理；拿不准时补 `</dev/null` 兜底。
+  - 安装依赖加 `--yes` / `-y`。命令默认超时 120 秒，`npm install` 这类长任务显式传
+    `timeout=600`。
+  - 输出可能很长：重定向到工作区内的日志（`npm install > .gaca-build.log 2>&1`），
+    再用 `read_file` 分段查看，不要盯着被截断的终端输出反复重试。"""
+
+_NO_EXECUTION = (
+    "- 工作区以外的路径会被拒绝；本阶段没有命令执行工具（execute），"
+    "需要跑代码时说明原因，不要反复重试。"
+)
+
+#: 未启用执行时的提示词（`GAI_EXECUTOR=off` 或装配了自定义后端）。
+DEFAULT_SYSTEM_PROMPT = _BASE_SYSTEM_PROMPT.format(execution=_NO_EXECUTION)
+
+
+def _system_prompt(workdir: str | None) -> str:
+    """启用执行时把命令工作目录与 shell 约定写进提示；否则退回纯文件模式的说明。"""
+    if workdir is None:
+        return DEFAULT_SYSTEM_PROMPT
+    return _BASE_SYSTEM_PROMPT.format(execution=_EXECUTION_SECTION.format(workdir=workdir))
+
 
 #: 全局身份与语气只由用户维护；精确到文件名，不能用通配符（会误伤目录删除）。
 SOUL_DENY = FilesystemPermission(
@@ -73,11 +106,13 @@ class AgentBuildError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class AgentBundle:
-    """装配结果：可运行图 + 模型 + 展示用的 `provider:model` 标签。"""
+    """装配结果：可运行图 + 模型 + 展示用的 `provider:model` 标签 + 执行器状态。"""
 
     agent: CompiledStateGraph[Any, Any, Any, Any]
     model: BaseChatModel
     label: str
+    #: 命令执行器的解析结果；`GAI_EXECUTOR=off` 或环境不可用时 `status.kind` 为 `off`。
+    sandbox: ResolvedExecutor | None = None
 
 
 def _protect_session_db(paths: RuntimePaths) -> list[FilesystemPermission]:
@@ -139,12 +174,24 @@ class _WorkspaceBackend(CompositeBackend):
         return await super().als(path)
 
 
-def _build_backend(paths: RuntimePaths) -> _WorkspaceBackend:
-    """工作区做默认根，两层记忆按虚拟前缀路由到各自的宿主目录。"""
+def _build_backend(
+    paths: RuntimePaths,
+    *,
+    executor: Executor | None = None,
+    timeout: int = 120,
+) -> _WorkspaceBackend:
+    """工作区做默认根，两层记忆按虚拟前缀路由到各自的宿主目录。
+
+    有执行器时默认根换成 `SandboxExecBackend`：文件方法仍落宿主机工作区，
+    只是多出 `execute`（`supports_execution()` 因此为 True）。
+    """
+    default: FilesystemBackend
+    if executor is None:
+        default = FilesystemBackend(root_dir=str(paths.workspace_root), virtual_mode=True)
+    else:
+        default = SandboxExecBackend(str(paths.workspace_root), executor=executor, timeout=timeout)
     return _WorkspaceBackend(
-        default=FilesystemBackend(
-            root_dir=str(paths.workspace_root), virtual_mode=True
-        ),
+        default=default,
         routes={
             f"{MEMORY_VIRTUAL_DIR}/": FilesystemBackend(
                 root_dir=str(paths.project_memory), virtual_mode=True
@@ -164,6 +211,7 @@ def build_agent(
     paths: RuntimePaths | None = None,
     backend: BackendProtocol | None = None,
     store: BaseStore | None = None,
+    sandbox: ResolvedExecutor | None = None,
 ) -> AgentBundle:
     """按模型名装配 deepagent。
 
@@ -172,10 +220,11 @@ def build_agent(
     - `paths`：`RuntimePaths`；留空按默认规则推导（工作区就是启动目录）
     - `backend`：留空装配「工作区 + 两层记忆」的 `CompositeBackend`
     - `store`：跨会话记忆入口，本阶段固定 None，预留给后续接入
+    - `sandbox`：沿用上一次的解析结果（`/model` 重建时用），留空则按配置探测
 
-    记忆仅在默认 `backend=None` 时启用（见 `settings.memory_enabled`）：显式传入的后端
-    不一定有记忆路由，`remember` 直写宿主文件也会绕过沙盒。
-    签名变化只加了可选的 `paths`，`/model` 重建 agent 时沿用同一个 `paths` 即可。
+    记忆与命令执行仅在默认 `backend=None` 时启用：显式传入的后端不一定有记忆路由，
+    也不保证能执行命令。`/model` 重建 agent 时沿用同一个 `paths` 与 `sandbox`，
+    避免重复探测 wsl / docker。
 
     `ProviderConfigError` 原样上抛，供 CLI 提示「运行 `gaca init`」。
     """
@@ -187,24 +236,49 @@ def build_agent(
     tools: list[BaseTool] = []
     middleware: list[Any] = []
     memory_sources: list[str] | None = None
+    interrupt_on: dict[str, Any] | None = None
+    system_prompt = DEFAULT_SYSTEM_PROMPT
+    sandbox_state: ResolvedExecutor | None = None
 
     if backend is None:
         paths = paths or resolve_runtime_paths(settings=settings, workspace_arg=None)
+        sandbox_state = sandbox or resolve_executor(settings, paths)
+        executor = sandbox_state.executor
         permissions = _protect_session_db(paths)
-        backend = _build_backend(paths)
+        if executor is not None:
+            if permissions:
+                raise AgentBuildError(
+                    "GAI_SESSION_DB 指向工作区内，启用命令执行时不支持"
+                    "（工作区内的权限规则无法与执行后端共存）；"
+                    "请把会话库移出工作区，或设 GAI_EXECUTOR=off。"
+                )
+            # subprocess(cwd=...) 要求目录已存在；纯文件模式靠首次 write_file 自动创建。
+            paths.workspace_root.mkdir(parents=True, exist_ok=True)
+        backend = _build_backend(
+            paths,
+            executor=executor,
+            timeout=int(settings.execute_timeout_seconds or 120),
+        )
         tools, middleware, memory_sources = _memory_parts(settings, paths, backend)
         if memory_sources is not None:
             permissions.append(SOUL_DENY)
+        if executor is not None:
+            interrupt_on = build_execute_interrupt_on(
+                workdir=executor.workdir,
+                approval=settings.execute_approval or "dangerous",
+            )
+            system_prompt = _system_prompt(executor.workdir)
 
     try:
         agent = create_deep_agent(
             model=model,
-            system_prompt=DEFAULT_SYSTEM_PROMPT,
+            system_prompt=system_prompt,
             checkpointer=checkpointer,
             backend=backend,
             permissions=permissions,
             tools=tools or None,
             middleware=middleware,
+            interrupt_on=interrupt_on,
             # 传 memory 让内置 MemoryMiddleware 占住 prompt-caching 之后的尾部位，
             # 再由同名的自定义中间件按名替换；不传的话落点会提前。
             memory=memory_sources,
@@ -214,4 +288,6 @@ def build_agent(
     except Exception as exc:
         raise AgentBuildError(f"智能体装配失败：{exc}") from exc
 
-    return AgentBundle(agent=agent, model=model, label=f"{provider}:{model_id}")
+    return AgentBundle(
+        agent=agent, model=model, label=f"{provider}:{model_id}", sandbox=sandbox_state
+    )

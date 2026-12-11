@@ -6,7 +6,9 @@ from dataclasses import dataclass
 from typing import Literal
 
 #: `none` 表示不是斜杠命令；`unknown` 表示斜杠命令但未识别。
-CommandKind = Literal["help", "exit", "model", "new", "resume", "memory", "unknown", "none"]
+CommandKind = Literal[
+    "help", "exit", "model", "new", "resume", "memory", "sandbox", "unknown", "none"
+]
 
 
 @dataclass(frozen=True)
@@ -33,6 +35,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec("/resume", "/resume", "选择并恢复历史会话"),
     CommandSpec("/new", "/new", "新建会话（当前会话保留）"),
     CommandSpec("/memory", "/memory", "查看长期记忆占用与预算"),
+    CommandSpec("/sandbox", "/sandbox", "查看命令执行环境与审批模式"),
     CommandSpec("/help", "/help", "显示本帮助"),
     CommandSpec("/exit", "/exit", "退出（/quit 同效）"),
 )
@@ -68,6 +71,8 @@ def parse_command(line: str) -> Command:
         return Command("resume", raw=text)
     if normalized == "memory":
         return Command("memory", raw=text)
+    if normalized == "sandbox":
+        return Command("sandbox", raw=text)
     return Command("unknown", raw=text)
 
 

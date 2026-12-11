@@ -15,7 +15,7 @@
 | 工作区根 | `RuntimePaths.workspace_root` | 默认是启动目录本身；`GAI_WORKSPACE_DIR` 可指定子目录；`gaca -w DIR` 时就是 `DIR` 本身 |
 | 装配位置 | `build_agent()` 在 `backend=None` 时装配 | CLI 无需改动；显式传 `backend` 仍可覆盖（此时不装记忆） |
 | 系统状态位置 | `~/.gaca/projects/<key>/`（会话库 + 项目记忆） | 不在智能体可写区，清理工作区不影响历史与记忆 |
-| 会话库保护 | `_protect_session_db()` 兜底 | 默认会话库不在工作区内，返回空表；仅当 `GAI_SESSION_DB` 显式指回工作区才生成 deny |
+| 会话库保护 | `_protect_session_db()` 兜底 | 默认会话库不在工作区内，返回空表；仅当 `GAI_SESSION_DB` 显式指回工作区才生成 deny。启用命令执行时该情况直接启动失败（权限路径无法与执行后端共存），见 `010-command-execution.md` |
 | 全局 `SOUL.md` | `FilesystemPermission(operations=["write"], paths=["/global-memory/SOUL.md"], mode="deny")` | 身份与语气只由用户维护；精确文件名，不用通配符 |
 
 `delete` 可删文件，也可递归删除目录（deepagents 默认能力）。
@@ -24,10 +24,12 @@
 deepagents 对首段含通配符的 deny 规则（如 `/sessions.db*`）按「可匹配任意位置」处理，
 会连带拦掉工作区内所有目录删除。
 
-工具清单沿用 deepagents 默认：`ls / read_file / write_file / edit_file / delete / glob / grep`。
+工具清单沿用 deepagents 默认：`ls / read_file / write_file / edit_file / delete / glob / grep`；
+默认启用命令执行时另加 `execute`，其 default 后端换成 `SandboxExecBackend`（文件方法不变，
+命令交给 `runtime/` 执行器，见 `010-command-execution.md`）。
 
-`CompositeBackend` 不实现 `SandboxBackendProtocol`，`execute` 调用直接返回
-`Execution not available`。命令执行仍留待 P4 沙盒。
+`CompositeBackend` 本身不实现 `SandboxBackendProtocol`，因此 `execute` 是否可用取决于 default 后端：
+纯文件模式（`GAI_EXECUTOR=off`）下 `execute` 会被 `FilesystemMiddleware` 过滤掉，不进工具列表。
 
 ## 验收
 
@@ -37,5 +39,6 @@ deepagents 对首段含通配符的 deny 规则（如 `/sessions.db*`）按「�
    写 `/global-memory/SOUL.md` 被拒，写 `/global-memory/USER.md` 允许。
 4. `sessions.db` 不在工作区内；`ls("/")` 只列工作区自身条目，不出现 `memory`、`global-memory`；
    两者仍可按虚拟路径 `/memory/`、`/global-memory/` 列出与读写。
-5. `execute` 返回 `Execution not available`，不执行宿主命令。
+5. `GAI_EXECUTOR=off` 时工具列表里没有 `execute`，文件工具行为与纯文件模式一致；
+   默认（`host`）时 `execute` 在工作区根（真实路径）执行，文件产物同样落宿主机。
 6. 显式传入 `backend` 时行为不变（不叠加记忆路由与权限）。

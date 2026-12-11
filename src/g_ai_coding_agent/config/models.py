@@ -65,3 +65,19 @@ class GacaConfig(BaseModel):
         default=None,
         description="是否启用两层长期记忆；None 表示未设置，回落默认值。",
     )
+
+    executor: str | None = Field(
+        default=None, description="命令执行环境：auto / host / wsl / docker / lima / off。"
+    )
+    execute_timeout_seconds: int | None = Field(
+        default=None, description="单条命令的默认超时秒数。"
+    )
+    execute_approval: str | None = Field(
+        default=None, description="命令审批策略：dangerous / always / never。"
+    )
+    wsl_distro: str | None = Field(default=None, description="WSL 发行版名称。")
+    docker_image: str | None = Field(default=None, description="docker 执行器使用的镜像。")
+    lima_instance: str | None = Field(default=None, description="lima 执行器使用的实例名。")
+    lima_workdir: str | None = Field(
+        default=None, description="lima 实例内的工作目录；None 表示用默认值。"
+    )

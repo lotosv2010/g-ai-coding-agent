@@ -24,7 +24,13 @@
 
 ## 运行时封装
 
-对外只暴露 `runtime/lima.py`，由它实现 `BaseSandbox`：
+对外只暴露 `runtime/lima.py`，Agent 代码不得直接 `subprocess` 调 `limactl`。
+`010-command-execution.md` 已落地 `lima` 执行器（`GAI_EXECUTOR=lima`），它复用同样的调用约定，
+但只做到"在实例内 `GAI_SANDBOX_WORKDIR` 下跑命令"：
+
+> **限制：首期 lima 执行器不自动同步工作区。** 实例内文件系统与宿主机 `workspace/` 是两套文件，
+> 文件工具写的仍是宿主机路径，命令看到的却是实例内路径。`/sandbox` 的 `detail` 会明确提示这一点。
+> 上传/下载与双向同步留待本规格后续实现：
 
 - `execute()`：在实例内执行命令，返回退出码与输出。
 - `upload_files()` / `download_files()`：在宿主与实例之间传输文件。

@@ -93,6 +93,26 @@ pwsh -File scripts/setup-sandbox.ps1     # 初始化 Lima 沙盒（后续阶段�
 - Lima 在 Windows 上依赖 WSL2 或 Hyper-V 作为虚拟化后端，落地前先确认 `limactl --version` 可用。
 - 宿主机与实例之间的挂载 I/O 慢于实例内部磁盘，仓库应放在实例内部。
 
+## 命令执行
+
+- **执行后端与权限规则不能共存于工作区内路径**：default 后端实现 `SandboxBackendProtocol` 后，
+  `FilesystemMiddleware._set_permissions()` 的 `_all_paths_scoped_to_routes()` 要求每条权限路径都以
+  `CompositeBackend` 的路由前缀开头，否则抛 `NotImplementedError`。`/sessions.db` 这类落回工作区的规则
+  必然触发，因此 `build_agent()` 在这种组合下直接启动失败。`/global-memory/SOUL.md` 在路由前缀内，安全。
+- `execute` 在 deepagents 0.7.46 是**从工具列表里过滤掉**，不是调用时返回错误。判断是否启用执行
+  看 `backend.supports_execution()`（本项目经 `SandboxExecBackend` 双继承 `FilesystemBackend` +
+  `SandboxBackendProtocol` 拿到），别指望模型能看到"执行不可用"的提示。
+- HITL 中断**不会**出现在 `stream_mode=["messages", "tools"]` 的事件流里。只能等流结束后读
+  `await agent.aget_state(config)` 的 `.interrupts`，再用 `Command(resume={"decisions": [...]})` 续跑。
+  拒绝同样走 `resume`（HITL 会补一条失败的 `ToolMessage`），否则历史里留下无结果的工具调用，下次请求 400。
+- `interrupt_on` 的 `when` 在**中断与恢复时各调一次**，结果必须一致，否则 `ValueError`；
+  判定函数必须是纯函数。`description` 回调的签名是 `(tool_call, state, runtime)` 三个位置参数。
+- Windows 上 `C:\Windows\System32\bash.exe` 会静默把命令送进 WSL，Git Bash 的 `bash.exe` 又把 `D:` 显示成 `/d/`。
+  `host` 执行器只能用 `cmd`（`shell=True`）或 `/bin/sh -c`，靠 `cwd=` 指定目录，不要裸调 `bash`。
+- 命令体走 base64 + `encoding="utf-8", errors="replace"`；`stdin=DEVNULL`（没有 PTY）。
+  脚手架会因此进交互菜单卡到超时，系统提示里必须给非交互写法（`-- --template vue`、`--yes`）。
+- 超时转 `exit_code=124`；输出超过上限要截断并提示改用落盘日志 + `read_file`。
+
 ## 编码
 
 - 全仓库 UTF-8，无 BOM。

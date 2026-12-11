@@ -21,10 +21,12 @@ from g_ai_coding_agent.agents import (
     memory_status,
     new_thread_id,
     open_checkpointer,
+    pending_approvals,
 )
 from g_ai_coding_agent.config import RuntimePaths, Settings, get_settings
 from g_ai_coding_agent.llm import ProviderConfigError, available_models
 
+from .approval import review
 from .commands import COMMANDS, HELP_TEXT, CommandSpec, parse_command
 from .prompt import read_line
 from .render import (
@@ -39,6 +41,7 @@ from .render import (
     print_markdown,
     print_memory_status,
     print_models,
+    print_sandbox_status,
     print_session_banner,
     print_session_persist_hint,
     print_tool_error,
@@ -181,7 +184,11 @@ class _Session:
     # ---------- 启动与切换 ----------
 
     def _print_banner(self) -> None:
-        print_banner(self.bundle.label, workspace=self.paths.workspace_root)
+        print_banner(
+            self.bundle.label,
+            workspace=self.paths.workspace_root,
+            sandbox=self.bundle.sandbox.status if self.bundle.sandbox else None,
+        )
 
     async def start(self, model_name: str | None) -> None:
         """启动一律开新会话；要接回历史会话用 `/resume` 显式选择。"""
@@ -280,6 +287,8 @@ class _Session:
                 checkpointer=self.saver,
                 settings=self.settings,
                 paths=self.paths,
+                # 沿用已解析的执行器：重建只换模型，不重复探测 wsl / docker。
+                sandbox=self.bundle.sandbox,
             )
         except (ProviderConfigError, AgentBuildError) as exc:
             print_error(str(exc))
@@ -297,6 +306,13 @@ class _Session:
             project_memory=self.paths.project_memory,
             global_memory=self.paths.global_memory,
             enabled=self.settings.memory_enabled,
+        )
+
+    def _show_sandbox(self) -> None:
+        """`/sandbox`：执行器、工作目录与审批模式。"""
+        print_sandbox_status(
+            self.bundle.sandbox.status if self.bundle.sandbox else None,
+            approval=self.settings.execute_approval or "dangerous",
         )
 
     # ---------- 主循环 ----------
@@ -346,6 +362,9 @@ class _Session:
             return True
         if command.kind == "memory":
             self._show_memory()
+            return True
+        if command.kind == "sandbox":
+            self._show_sandbox()
             return True
         if command.kind == "model":
             await self.switch_model(command.argument)
@@ -409,6 +428,20 @@ class _Session:
         self.pending_redo = None
 
     async def _consume(self, agent_input: Any, config: RunnableConfig) -> None:
+        """跑一轮直到图真正停下：先流式消费，再处理审批中断。
+
+        HITL 中断不会作为 `stream_mode` 的事件出现，只能读 `aget_state().interrupts`；
+        有挂起的 `execute` 就弹审批，并用 `Command(resume=...)`（批准或拒绝）继续。
+        """
+        await self._stream(agent_input, config)
+        while True:
+            state = await self.bundle.agent.aget_state(config)
+            requests = pending_approvals(state.interrupts)
+            if not requests:
+                return
+            await self._stream(review(requests), config)
+
+    async def _stream(self, agent_input: Any, config: RunnableConfig) -> None:
         # trace 模式下由 TraceRenderer 统一输出（含最终回答），不再走块渲染。
         trace = TraceRenderer() if self.trace else None
         # trace 模式本身一直在输出，再叠一个 spinner 只会互相打架。

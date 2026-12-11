@@ -58,7 +58,7 @@
 | 工具 | 说明 | 现状 |
 | --- | --- | --- |
 | File | 读写、检索文件 | 已由 deepagents `FilesystemMiddleware` 提供（虚拟根 `/` = 工作区，另路由 `/memory/`、`/global-memory/`） |
-| Shell | 执行命令 | 依赖 P4 沙盒，尚未实现 |
+| Shell | 执行命令 | 已由 deepagents `execute` 工具提供，后端为 `runtime/` 的四种执行器（默认宿主机）；危险命令经 HITL 审批，见 `docs/specs/010-command-execution.md` |
 | Perl | 文本处理（正则、批量替换） | 未实现 |
 
 ### 自研 Tools
@@ -82,7 +82,9 @@
 | MySQL | 业务数据库 |
 | CLI 工具链 | `docker` / `docker-compose` / `node` / `npm` / `faas-cli` |
 
-沙盒内的命令执行统一封装在 `runtime/lima.py`，对外暴露 `BaseSandbox` 实现；Agent 代码不得直接调用 `limactl`。
+命令执行统一封装在 `runtime/`：`executor.py` 定义 `Executor` 协议与 `resolve_executor()`，
+`host` / `wsl` / `docker` / `lima` 各一个实现；Agent 代码只经 `SandboxExecBackend` 使用它，
+不得直接 `subprocess` 调 `limactl`（见 `docs/specs/010-command-execution.md`）。
 
 ## 技术选型
 
