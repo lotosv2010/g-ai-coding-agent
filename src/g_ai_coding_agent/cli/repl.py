@@ -18,13 +18,16 @@ from g_ai_coding_agent.agents import (
     SessionMeta,
     SessionStore,
     build_agent,
+    decline_elicitations,
     memory_status,
     new_thread_id,
     open_checkpointer,
     pending_approvals,
+    pending_elicitations,
 )
 from g_ai_coding_agent.config import RuntimePaths, Settings, get_settings
 from g_ai_coding_agent.llm import ProviderConfigError, available_models
+from g_ai_coding_agent.mcps import McpToolHandle, load_mcp_tools
 
 from .approval import review
 from .commands import COMMANDS, HELP_TEXT, CommandSpec, parse_command
@@ -42,6 +45,7 @@ from .render import (
     print_incomplete_turn,
     print_info,
     print_markdown,
+    print_mcp_status,
     print_memory_status,
     print_models,
     print_sandbox_status,
@@ -61,7 +65,19 @@ if TYPE_CHECKING:
 _REDO_EMPTY = "empty"
 
 #: 工具入参里最像「操作对象」的字段，用作提示行右侧的补充说明。
-_TOOL_DETAIL_KEYS = ("file_path", "path", "pattern", "command", "query", "url")
+#: 尾部几个是 MCP 工具的常用入参（如 `browser_*`）：地址、元素引用、页面文本、CSS 选择器。
+_TOOL_DETAIL_KEYS = (
+    "file_path",
+    "path",
+    "pattern",
+    "command",
+    "query",
+    "url",
+    "element",
+    "ref",
+    "text",
+    "selector",
+)
 
 
 async def run_repl(
@@ -81,46 +97,57 @@ async def run_repl(
     settings = get_settings()
     db_path = paths.session_db
     spinner = spinner or Spinner()
+    mcp = McpToolHandle()
 
-    # 全 REPL 只开一个 saver：/model 重建 agent 时复用同一连接。
-    async with open_checkpointer(db_path) as ckpt, SessionStore.open(db_path) as store:
-        spinner.start("Loading agent…")
-        error: str | None = None
-        hint_init = False
-        try:
-            bundle = build_agent(
-                model_name,
-                checkpointer=ckpt.saver,
+    try:
+        # 全 REPL 只开一个 saver：/model 重建 agent 时复用同一连接。
+        async with open_checkpointer(db_path) as ckpt, SessionStore.open(db_path) as store:
+            spinner.start("Loading agent…")
+            error: str | None = None
+            hint_init = False
+            try:
+                # 首次启用要拉起 MCP 进程（如 npx 下载浏览器），放在 spinner 期间；失败只降级成「无工具」。
+                mcp = await load_mcp_tools(settings)
+                bundle = build_agent(
+                    model_name,
+                    checkpointer=ckpt.saver,
+                    settings=settings,
+                    paths=paths,
+                    mcp_tools=mcp.tools,
+                )
+            except ProviderConfigError as exc:
+                error, hint_init = str(exc), True
+            except AgentBuildError as exc:
+                error = str(exc)
+            finally:
+                spinner.stop()
+
+            if mcp.error:
+                print_info(f"MCP 服务不可用：{mcp.error}")
+            if error is not None:
+                print_error(error)
+                if hint_init:
+                    print_info("运行 `gaca init` 重新配置后重试。")
+                return
+
+            if not ckpt.persistent:
+                print_session_persist_hint(ckpt.detail)
+
+            session = _Session(
+                bundle=bundle,
+                store=store,
+                saver=ckpt.saver,
                 settings=settings,
                 paths=paths,
+                spinner=spinner,
+                trace=trace,
+                mcp=mcp,
             )
-        except ProviderConfigError as exc:
-            error, hint_init = str(exc), True
-        except AgentBuildError as exc:
-            error = str(exc)
-        finally:
-            spinner.stop()
-
-        if error is not None:
-            print_error(error)
-            if hint_init:
-                print_info("运行 `gaca init` 重新配置后重试。")
-            return
-
-        if not ckpt.persistent:
-            print_session_persist_hint(ckpt.detail)
-
-        session = _Session(
-            bundle=bundle,
-            store=store,
-            saver=ckpt.saver,
-            settings=settings,
-            paths=paths,
-            spinner=spinner,
-            trace=trace,
-        )
-        await session.start(model_name)
-        await session.loop()
+            await session.start(model_name)
+            await session.loop()
+    finally:
+        # Windows 上不关 MCP 客户端会残留 node / chromium 孤儿进程；`return` 也走这里。
+        await mcp.aclose()
 
 
 class _Printer:
@@ -182,6 +209,7 @@ class _Session:
         paths: RuntimePaths,
         spinner: Spinner,
         trace: bool = False,
+        mcp: McpToolHandle | None = None,
     ) -> None:
         self.bundle = bundle
         self.store = store
@@ -190,6 +218,8 @@ class _Session:
         self.paths = paths
         self.spinner = spinner
         self.trace = trace
+        # MCP 句柄在 REPL 生命周期内复用：`/model` 重建只换模型，不重连 MCP 服务。
+        self.mcp = mcp or McpToolHandle()
         self.thread_id = ""
         self.model_name: str | None = None
         # 上一轮失败时的回退锚点：checkpoint_id 或 "empty"；None 表示无需回退。
@@ -303,6 +333,8 @@ class _Session:
                 paths=self.paths,
                 # 沿用已解析的执行器：重建只换模型，不重复探测 wsl / docker。
                 sandbox=self.bundle.sandbox,
+                # 复用已预取的 MCP 工具，不重连服务。
+                mcp_tools=self.mcp.tools,
             )
         except (ProviderConfigError, AgentBuildError) as exc:
             print_error(str(exc))
@@ -327,6 +359,14 @@ class _Session:
         print_sandbox_status(
             self.bundle.sandbox.status if self.bundle.sandbox else None,
             approval=self.settings.execute_approval or "dangerous",
+        )
+
+    def _show_mcp(self) -> None:
+        """`/mcp`：MCP 开关、各服务与其工具、连接状态。"""
+        print_mcp_status(
+            self.mcp,
+            servers=self.settings.mcp_servers or {},
+            enabled=self.settings.mcp_enabled,
         )
 
     # ---------- 主循环 ----------
@@ -379,6 +419,9 @@ class _Session:
             return True
         if command.kind == "sandbox":
             self._show_sandbox()
+            return True
+        if command.kind == "mcp":
+            self._show_mcp()
             return True
         if command.kind == "model":
             await self.switch_model(command.argument)
@@ -446,14 +489,23 @@ class _Session:
 
         HITL 中断不会作为 `stream_mode` 的事件出现，只能读 `aget_state().interrupts`；
         有挂起的 `execute` 就弹审批，并用 `Command(resume=...)`（批准或拒绝）继续。
+
+        MCP 服务端主动索要输入（`mcp_elicitation`）没有 `action_requests`，`pending_approvals`
+        返回空，若直接返回会让 REPL 静默挂在中断上；这里统一自动拒绝并提示。
         """
         await self._stream(agent_input, config)
         while True:
             state = await self.bundle.agent.aget_state(config)
             requests = pending_approvals(state.interrupts)
-            if not requests:
-                return
-            await self._stream(review(requests), config)
+            if requests:
+                await self._stream(review(requests), config)
+                continue
+            tools = pending_elicitations(state.interrupts)
+            if tools:
+                print_info(f"MCP 工具 {', '.join(tools)} 请求输入，已自动拒绝（当前版本无交互界面）。")
+                await self._stream(decline_elicitations(state.interrupts), config)
+                continue
+            return
 
     async def _stream(self, agent_input: Any, config: RunnableConfig) -> None:
         # trace 模式下由 TraceRenderer 统一输出（含最终回答），不再走块渲染。

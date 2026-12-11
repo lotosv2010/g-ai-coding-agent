@@ -20,6 +20,7 @@ from rich.text import Text
 
 if TYPE_CHECKING:
     from g_ai_coding_agent.agents import ExecutorStatus, MemoryStatus
+    from g_ai_coding_agent.mcps import McpToolHandle
 
 #: 主输出（stdout）；提示语也用同一个 Console，保证顺序。
 console = Console()
@@ -583,6 +584,61 @@ def print_sandbox_status(status: ExecutorStatus | None, *, approval: str) -> Non
     console.print(Text(f"审批：{mode}", style="dim"))
     if status.detail:
         console.print(Text(status.detail, style="dim"))
+
+
+def print_mcp_status(
+    handle: McpToolHandle,
+    *,
+    servers: dict[str, object],
+    enabled: bool,
+) -> None:
+    """`/mcp`：MCP 开关、各服务与其工具、连接状态。"""
+    names = ", ".join(servers) if servers else "无"
+    if not enabled:
+        console.print(
+            Text.assemble((f"{ICON_STEP} ", "bold cyan"), ("MCP 服务", "bold"), (" · 未启用", "yellow"))
+        )
+        console.print(Text(f"已配置 {len(servers)} 个：{names}", style="dim"))
+        console.print(Text("启用：运行 `gaca init` → MCP 工具 → 开启。", style="dim"))
+        return
+
+    if handle.error:
+        console.print(
+            Text.assemble(
+                (f"{ICON_FAIL} ", "bold red"), ("MCP 服务", "bold"), (" · 启动失败", "yellow")
+            )
+        )
+        if servers:
+            console.print(Text(f"已配置 {len(servers)} 个：{names}", style="dim"))
+        console.print(Text(handle.error, style="dim"))
+        return
+
+    if not servers:
+        console.print(
+            Text.assemble(
+                (f"{ICON_STEP} ", "bold cyan"), ("MCP 服务", "bold"), (" · 已启用，未配置服务", "yellow")
+            )
+        )
+        console.print(Text("添加：运行 `gaca init` → MCP 工具 → 添加服务。", style="dim"))
+        return
+
+    console.print(
+        Text.assemble(
+            (f"{ICON_EXEC} ", "bold cyan"),
+            ("MCP 服务", "bold"),
+            (f" · {len(servers)} 个", "cyan"),
+        )
+    )
+    for server in servers:
+        tools = handle.tool_names.get(server, ())
+        if tools:
+            state = Text(f"{ICON_OK} 已连接 · {len(tools)} 个工具", style="green")
+        else:
+            state = Text(f"{ICON_FAIL} 无工具", style="yellow")
+        console.print(Text.assemble((f"  {server} ", "cyan"), state))
+        if tools:
+            console.print(Text("    " + " · ".join(tools), style="dim"))
+    console.print(Text(f"共 {len(handle.tools)} 个工具", style="dim"))
 
 
 def format_local_time(iso_utc: str) -> str:

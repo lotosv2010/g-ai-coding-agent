@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -69,6 +69,14 @@ class GacaConfig(BaseModel):
     memory_enabled: bool | None = Field(
         default=None,
         description="是否启用两层长期记忆；None 表示未设置，回落默认值。",
+    )
+    mcp_enabled: bool | None = Field(
+        default=None,
+        description="是否启用第三方 MCP 工具；None 表示未设置，回落默认关闭。",
+    )
+    mcp_servers: dict[str, Any] | None = Field(
+        default=None,
+        description="第三方 MCP 服务表；结构同 Claude Desktop 的 mcpServers。",
     )
     debug: bool | None = Field(
         default=None,

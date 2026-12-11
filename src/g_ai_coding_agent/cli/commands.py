@@ -7,7 +7,7 @@ from typing import Literal
 
 #: `none` 表示不是斜杠命令；`unknown` 表示斜杠命令但未识别。
 CommandKind = Literal[
-    "help", "exit", "model", "new", "resume", "memory", "sandbox", "unknown", "none"
+    "help", "exit", "model", "new", "resume", "memory", "sandbox", "mcp", "unknown", "none"
 ]
 
 
@@ -36,6 +36,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec("/new", "/new", "新建会话（当前会话保留）"),
     CommandSpec("/memory", "/memory", "查看长期记忆占用与预算"),
     CommandSpec("/sandbox", "/sandbox", "查看命令执行环境与审批模式"),
+    CommandSpec("/mcp", "/mcp", "查看 MCP 服务与工具"),
     CommandSpec("/help", "/help", "显示本帮助"),
     CommandSpec("/exit", "/exit", "退出（/quit 同效）"),
 )
@@ -49,6 +50,7 @@ def parse_command(line: str) -> Command:
     - `/help` → `help`
     - `/model` → `model`（无参数时 `argument` 为 None）
     - `/new` → `new`，`/resume` → `resume`，`/memory` → `memory`
+    - `/sandbox` → `sandbox`，`/mcp` → `mcp`
     - 其他 `/xxx` → `unknown`，`raw` 保留原输入
     """
     text = line.strip()
@@ -73,6 +75,8 @@ def parse_command(line: str) -> Command:
         return Command("memory", raw=text)
     if normalized == "sandbox":
         return Command("sandbox", raw=text)
+    if normalized == "mcp":
+        return Command("mcp", raw=text)
     return Command("unknown", raw=text)
 
 

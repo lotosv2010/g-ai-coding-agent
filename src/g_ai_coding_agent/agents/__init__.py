@@ -15,7 +15,14 @@ from __future__ import annotations
 # 执行器状态经 `AgentBundle.sandbox` 传给 `cli/`；这里转出类型只为标注，`cli/` 不 import runtime。
 from g_ai_coding_agent.runtime import ExecutorStatus, ResolvedExecutor
 
-from .approval import ApprovalRequest, pending_approvals, resume_command
+from .approval import (
+    ApprovalRequest,
+    decline_elicitations,
+    pending_approvals,
+    pending_elicitations,
+    reject_all,
+    resume_command,
+)
 from .assembly import DEFAULT_SYSTEM_PROMPT, AgentBuildError, AgentBundle, build_agent
 from .memory import MemoryStatus, memory_status
 from .sessions import (
@@ -39,10 +46,13 @@ __all__ = [
     "SessionMeta",
     "SessionStore",
     "build_agent",
+    "decline_elicitations",
     "memory_status",
     "new_thread_id",
     "open_checkpointer",
     "pending_approvals",
+    "pending_elicitations",
+    "reject_all",
     "resolve_db_path",
     "resume_command",
 ]

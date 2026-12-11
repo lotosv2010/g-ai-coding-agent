@@ -3,6 +3,9 @@
 `cli/` 只依赖这里，不 import `langchain.agents.middleware` 与 `langgraph.types` 的内部类型。
 拒绝也走 `Command(resume={"decisions": [...]})`：HITL 会把被拒的工具调用补成一条失败的
 `ToolMessage`，历史因此保持合法，模型能看到拒绝原因。
+
+MCP 服务端主动索要输入（`mcp_elicitation`）是另一类中断：它没有 `action_requests`，
+恢复格式是 `Command(resume={"responses": {...}})`。当前版本不提供交互界面，统一自动拒绝。
 """
 
 from __future__ import annotations
@@ -17,20 +20,29 @@ __all__ = [
     "CANCEL_MESSAGE",
     "REJECT_MESSAGE",
     "ApprovalRequest",
+    "decline_elicitations",
     "pending_approvals",
+    "pending_elicitations",
+    "reject_all",
     "resume_command",
 ]
 
 #: 拒绝时回给模型的说明；它会被包成一条失败的 `ToolMessage`。
-REJECT_MESSAGE = "用户拒绝执行该命令。不要重试同一条命令，除非用户明确要求。"
+REJECT_MESSAGE = "用户拒绝执行该操作。不要重试同一个调用，除非用户明确要求。"
 
 #: 用户中断审批（Ctrl+C / Esc）时的说明。
-CANCEL_MESSAGE = "用户取消了本次审批，命令未执行。"
+CANCEL_MESSAGE = "用户取消了本次审批，操作未执行。"
+
+#: `langchain.mcp.elicitation` 的中断类型；硬编码避免 import 触发 Beta 警告。
+_ELICITATION_TYPE = "mcp_elicitation"
+
+#: 中断里最像「操作对象」的字段：`execute` 是 `command`，浏览器工具是 url / 元素或文本。
+_DETAIL_KEYS = ("command", "url", "element", "ref", "text", "selector", "path")
 
 
 @dataclass(frozen=True, slots=True)
 class ApprovalRequest:
-    """一条待审批的工具调用；当前只有 `execute` 会走到这里。"""
+    """一条待审批的工具调用：`execute` 命令或需要确认的其他工具（如浏览器操作）。"""
 
     tool: str
     command: str
@@ -44,24 +56,64 @@ def _field(obj: Any, name: str) -> Any:
     return getattr(obj, name, None)
 
 
+def _detail(args: Any) -> str:
+    """从工具入参里挑一个最像「操作对象」的值，用于提示行；没有就返回空串。"""
+    if not isinstance(args, dict):
+        return ""
+    for key in _DETAIL_KEYS:
+        value = args.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return ""
+
+
+def _payload(interrupt: Any) -> Any:
+    value = _field(interrupt, "value")
+    return interrupt if value is None else value
+
+
 def pending_approvals(interrupts: Sequence[Any] | None) -> list[ApprovalRequest]:
     """摊平 `state.interrupts` 里的全部待审批调用，顺序与模型发出的顺序一致。"""
     requests: list[ApprovalRequest] = []
     for interrupt in interrupts or ():
-        value = _field(interrupt, "value")
-        if value is None:
-            value = interrupt
-        for action in _field(value, "action_requests") or ():
-            args = _field(action, "args") or {}
-            command = str(args.get("command", "")) if isinstance(args, dict) else ""
+        for action in _field(_payload(interrupt), "action_requests") or ():
             requests.append(
                 ApprovalRequest(
                     tool=str(_field(action, "name") or "execute"),
-                    command=command,
+                    command=_detail(_field(action, "args")),
                     reason=str(_field(action, "description") or ""),
                 )
             )
     return requests
+
+
+def pending_elicitations(interrupts: Sequence[Any] | None) -> list[str]:
+    """列出正在索要输入的 MCP 工具名；没有 `mcp_elicitation` 就返回空表。"""
+    tools: list[str] = []
+    for interrupt in interrupts or ():
+        payload = _payload(interrupt)
+        if _field(payload, "type") != _ELICITATION_TYPE:
+            continue
+        tools.append(str(_field(payload, "tool_name") or "MCP 工具"))
+    return tools
+
+
+def decline_elicitations(interrupts: Sequence[Any] | None) -> Command:
+    """拒绝所有待答的 MCP 索要输入，每个请求 key 都必须给一条回应。
+
+    `langchain.mcp.elicitation` 的 `_build_responses` 要求 responses 覆盖全部 request key，
+    缺任何一个都会抛 `ValueError`，所以按中断里的 `requests` 逐个补 `decline`。
+    """
+    responses: dict[str, dict[str, str]] = {}
+    for interrupt in interrupts or ():
+        payload = _payload(interrupt)
+        if _field(payload, "type") != _ELICITATION_TYPE:
+            continue
+        for request in _field(payload, "requests") or ():
+            key = _field(request, "key")
+            if key:
+                responses[str(key)] = {"action": "decline"}
+    return Command(resume={"responses": responses})
 
 
 def resume_command(approved: Sequence[bool]) -> Command:

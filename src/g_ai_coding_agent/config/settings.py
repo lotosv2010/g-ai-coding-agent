@@ -1,8 +1,8 @@
 """运行配置：环境变量 `GAI_*` + 配置文件，统一装配成 `Settings`。
 
 优先级（高 → 低）：初始化实参 > 环境变量 > 配置文件 > 代码默认值。
-配置文件由 `store.load_file_config()` 合并用户级与项目级，项目级覆盖用户级。
-字典字段（`models` / `role_models`）跨来源深合并，同名键以高优先级为准。
+配置文件由 `store.load_file_config()` 合并用户级与项目级，项目级覆盖用户级；
+覆盖粒度是**顶层整键**，没有深合并（项目级写 `models` 会整表替换用户级的 `models`）。
 """
 
 from __future__ import annotations
@@ -104,6 +104,20 @@ class Settings(BaseSettings):
     memory_enabled: bool = Field(
         default=True,
         description="是否启用两层长期记忆（GAI_MEMORY_ENABLED）。",
+    )
+    mcp_enabled: bool = Field(
+        default=False,
+        description=(
+            "是否启用第三方 MCP 工具；在 `gaca init` 中开关，写入 "
+            "`~/.gaca/config.json`。默认关闭，启用后会拉起所配置的 MCP 服务。"
+        ),
+    )
+    mcp_servers: dict[str, Any] = Field(
+        default_factory=dict,
+        description=(
+            "第三方 MCP 服务表，结构同 Claude Desktop 的 mcpServers；"
+            "在 `gaca init` 中添加，保存于 `~/.gaca/config.json`。"
+        ),
     )
 
     executor: str = Field(

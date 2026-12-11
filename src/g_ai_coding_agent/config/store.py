@@ -14,6 +14,10 @@ from .paths import project_config_path, user_config_path
 #: 写入范围：用户级 `~/.gaca/config.json` 或项目级 `.gaca/config.json`。
 ConfigScope = Literal["user", "project"]
 
+#: 用户粘贴的 MCP 配置是 camelCase（Claude Desktop / Cursor 习惯），模型字段是 snake_case；
+#: 只归一化顶层，`mcpServers` 内部的键保持 fastmcp 原样。
+_KEY_ALIASES: dict[str, str] = {"mcpServers": "mcp_servers", "mcpEnabled": "mcp_enabled"}
+
 #: 判断「是否已配置」时，各 provider 对应的凭证字段。
 _PROVIDER_KEY_FIELDS: dict[str, str] = {
     "openai": "openai_api_key",
@@ -35,7 +39,8 @@ def _read_json(path: Path) -> dict[str, Any]:
         raise ConfigError(f"配置文件无法读取：{path}（{exc}）") from exc
     if not isinstance(data, dict):
         raise ConfigError(f"配置文件顶层必须是 JSON 对象：{path}")
-    return data
+    # 归一化放在两条读路径的唯一公共出口，`load_file_config` 与 `load_scope_config` 都受益。
+    return {_KEY_ALIASES.get(key, key): value for key, value in data.items()}
 
 
 def _scope_path(scope: ConfigScope, cwd: Path | None = None) -> Path:

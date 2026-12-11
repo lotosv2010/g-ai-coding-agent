@@ -8,7 +8,9 @@
 
 from __future__ import annotations
 
+import json
 import re
+from typing import Any
 
 from rich.prompt import Confirm, Prompt
 
@@ -22,6 +24,7 @@ from g_ai_coding_agent.config import (
     save_config,
     user_config_path,
 )
+from g_ai_coding_agent.mcps import check_mcp_server
 
 from .render import console, print_error, print_info
 from .select import Choice, select
@@ -61,7 +64,10 @@ BASE_URL_PROVIDERS = {"openai", "deepseek"}
 DEFAULT_BASE_URL = {"deepseek": "https://api.deepseek.com/v1"}
 
 #: 编辑模式菜单项（固定顺序）。
-_EDIT_FIELDS = ("provider", "base_url", "api_key", "model", "debug")
+_EDIT_FIELDS = ("provider", "base_url", "api_key", "model", "debug", "mcp")
+
+#: MCP 服务名：字母/数字开头，允许下划线、点、连字符；与工具名前缀直接拼接。
+_MCP_NAME_PATTERN = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]*$")
 _EDIT_DONE = "done"
 _EDIT_RESET = "reset"
 
@@ -273,8 +279,9 @@ def _apply_provider(cfg: GacaConfig, provider: ProviderName) -> GacaConfig:
 
 
 def _full_flow(existing: GacaConfig) -> GacaConfig:
-    """完整向导：模型源 → 地址 → 凭证 → 模型。"""
-    return _apply_provider(existing, _choose_provider(existing.provider))
+    """完整向导：模型源 → 地址 → 凭证 → 模型 → MCP 工具。"""
+    cfg = _apply_provider(existing, _choose_provider(existing.provider))
+    return _edit_mcp(cfg)
 
 
 def _mask_key(key: str | None) -> str:
@@ -299,6 +306,10 @@ def _edit_menu(cfg: GacaConfig) -> list[Choice]:
         Choice(
             f"调试模式：{'开' if cfg.debug else '关'}",
             "打印智能体每步原始状态，改后需重启会话",
+        ),
+        Choice(
+            f"MCP 工具：{'开' if cfg.mcp_enabled else '关'} · {len(cfg.mcp_servers or {})} 个服务",
+            "第三方 MCP 服务，配置后可让智能体调用其工具",
         ),
         Choice("完成并保存", "写入配置文件"),
         Choice("重新配置全部", "丢弃当前值，从零开始"),
@@ -342,6 +353,254 @@ def _edit_debug(cfg: GacaConfig) -> GacaConfig:
     return GacaConfig.model_validate(data)
 
 
+def _with_mcp_servers(
+    cfg: GacaConfig, servers: dict[str, Any], *, enable: bool | None = None
+) -> GacaConfig:
+    """写回 MCP 服务表；`enable` 非空时同时改启用开关。"""
+    data = cfg.model_dump(exclude_none=True)
+    data["mcp_servers"] = servers
+    if enable is not None:
+        data["mcp_enabled"] = enable
+    return GacaConfig.model_validate(data)
+
+
+def _parse_pairs(text: str) -> dict[str, str]:
+    """把 `K=V,K2=V2` 解析成字典；缺 `=` 或空键的片段忽略。"""
+    pairs: dict[str, str] = {}
+    for chunk in re.split(r"[,，、]+", text or ""):
+        key, sep, value = chunk.partition("=")
+        key, value = key.strip(), value.strip()
+        if sep and key:
+            pairs[key] = value
+    return pairs
+
+
+def _format_pairs(pairs: Any) -> str:
+    """`K=V` 形式的输入默认值；非字典返回空串。"""
+    if not isinstance(pairs, dict):
+        return ""
+    return ",".join(f"{key}={value}" for key, value in pairs.items())
+
+
+def _ask_mcp_name(cfg: GacaConfig) -> str:
+    servers = cfg.mcp_servers or {}
+    while True:
+        name = (Prompt.ask("MCP 服务名（如 playwright / filesystem）") or "").strip()
+        if not name:
+            print_error("服务名不能为空，请输入后重试。")
+            continue
+        if not _MCP_NAME_PATTERN.fullmatch(name):
+            print_error("只能包含字母、数字、下划线、点或连字符，且以字母或数字开头。")
+            continue
+        if name in servers:
+            print_error(f"服务 {name} 已存在，请换一个名字，或改用「编辑服务」。")
+            continue
+        return name
+
+
+def _ask_stdio_server(name: str, current: dict[str, Any]) -> dict[str, Any]:
+    """引导填写本地进程配置；校验不过则带着已填值重来。"""
+    while True:
+        raw_args = current.get("args") or []
+        if isinstance(raw_args, str):
+            raw_args = raw_args.split()
+        server: dict[str, Any] = {
+            "command": (
+                Prompt.ask("启动命令（如 npx）", default=current.get("command") or None) or ""
+            ).strip()
+        }
+        args = (Prompt.ask("参数（空格分隔，可留空）", default=" ".join(raw_args)) or "").strip()
+        if args:
+            server["args"] = args.split()
+        env = Prompt.ask(
+            "环境变量（K=V，逗号分隔，可留空）", default=_format_pairs(current.get("env"))
+        )
+        if _parse_pairs(env):
+            server["env"] = _parse_pairs(env)
+        cwd = (Prompt.ask("工作目录（可留空）", default=str(current.get("cwd") or "")) or "").strip()
+        if cwd:
+            server["cwd"] = cwd
+        error = check_mcp_server(name, server)
+        if error is None:
+            return server
+        print_error(f"{error}\n请重新填写。")
+
+
+def _ask_remote_server(name: str, current: dict[str, Any]) -> dict[str, Any]:
+    """引导填写远程服务配置；校验不过则带着已填值重来。"""
+    while True:
+        server: dict[str, Any] = {
+            "url": (
+                Prompt.ask("服务地址（如 https://host/mcp）", default=current.get("url") or None)
+                or ""
+            ).strip()
+        }
+        headers = Prompt.ask(
+            "请求头（K=V，逗号分隔，可留空）", default=_format_pairs(current.get("headers"))
+        )
+        if _parse_pairs(headers):
+            server["headers"] = _parse_pairs(headers)
+        error = check_mcp_server(name, server)
+        if error is None:
+            return server
+        print_error(f"{error}\n请重新填写。")
+
+
+def _ask_mcp_server(name: str, current: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """选择连接方式后引导填写；返回 None 表示放弃。"""
+    current = dict(current or {})
+    menu = [
+        Choice("本地进程（stdio）", "用 command + args 拉起本地 MCP 服务"),
+        Choice("远程服务（remote）", "用 url 连接已部署的 MCP 服务"),
+    ]
+    index = select("连接方式", menu, default=1 if current.get("url") else 0)
+    if index is None:
+        return None
+    if index == 1:
+        return _ask_remote_server(name, current)
+    return _ask_stdio_server(name, current)
+
+
+def _choose_mcp_server(title: str, servers: dict[str, Any]) -> str | None:
+    """让用户选一个服务，返回服务名；Esc 返回 None。"""
+    menu = [
+        Choice(
+            name,
+            "远程服务" if isinstance(server, dict) and server.get("url") else "本地进程",
+        )
+        for name, server in servers.items()
+    ]
+    index = select(title, menu)
+    return None if index is None else list(servers)[index]
+
+
+def _mcp_menu(cfg: GacaConfig) -> list[Choice]:
+    count = len(cfg.mcp_servers or {})
+    return [
+        Choice(f"MCP 工具：{'开' if cfg.mcp_enabled else '关'}", "关闭时不拉起任何 MCP 服务"),
+        Choice("添加服务", "配置一个本地进程或远程 MCP 服务"),
+        Choice(f"编辑服务（{count} 个）"),
+        Choice(f"删除服务（{count} 个）"),
+        Choice("粘贴 JSON 配置", "从 Claude Desktop 之类的 mcpServers 配置导入"),
+        Choice("返回", "回到上一级菜单"),
+    ]
+
+
+def _add_mcp_server(cfg: GacaConfig) -> GacaConfig:
+    name = _ask_mcp_name(cfg)
+    server = _ask_mcp_server(name)
+    if server is None:
+        print_info("已放弃添加。")
+        return cfg
+    servers = dict(cfg.mcp_servers or {})
+    servers[name] = server
+    if not cfg.mcp_enabled:
+        print_info("已自动开启 MCP 工具。")
+    return _with_mcp_servers(cfg, servers, enable=True)
+
+
+def _edit_one_mcp_server(cfg: GacaConfig) -> GacaConfig:
+    servers = cfg.mcp_servers or {}
+    if not servers:
+        print_info("还没有配置任何 MCP 服务。")
+        return cfg
+    name = _choose_mcp_server("选择要编辑的服务", servers)
+    if name is None:
+        return cfg
+    current = servers[name]
+    server = _ask_mcp_server(name, dict(current) if isinstance(current, dict) else None)
+    if server is None:
+        return cfg
+    updated = dict(servers)
+    updated[name] = server
+    return _with_mcp_servers(cfg, updated)
+
+
+def _remove_mcp_server(cfg: GacaConfig) -> GacaConfig:
+    servers = cfg.mcp_servers or {}
+    if not servers:
+        print_info("还没有配置任何 MCP 服务。")
+        return cfg
+    name = _choose_mcp_server("选择要删除的服务", servers)
+    if name is None:
+        return cfg
+    if not Confirm.ask(f"删除 MCP 服务 {name}？", default=False):
+        return cfg
+    updated = dict(servers)
+    updated.pop(name, None)
+    return _with_mcp_servers(cfg, updated)
+
+
+def _paste_mcp_json(cfg: GacaConfig) -> GacaConfig:
+    """粘贴 `mcpServers` JSON；空行结束，Ctrl+C 放弃本次粘贴。"""
+    console.print("[dim]粘贴 JSON（支持整段或单行，空行结束）：[/]")
+    lines: list[str] = []
+    try:
+        while True:
+            line = Prompt.ask("JSON" if not lines else "继续", default="")
+            if not line.strip():
+                if lines:
+                    break
+                continue
+            lines.append(line)
+    except KeyboardInterrupt:
+        console.print()
+        print_info("已取消粘贴。")
+        return cfg
+    try:
+        payload = json.loads("\n".join(lines))
+    except json.JSONDecodeError as exc:
+        print_error(f"JSON 解析失败：{exc}")
+        return cfg
+    if isinstance(payload, dict) and "mcpServers" in payload:
+        payload = payload["mcpServers"]
+    if not isinstance(payload, dict) or not payload:
+        print_error('JSON 需要是 {服务名: 配置} 或 {"mcpServers": {...}} 形式。')
+        return cfg
+
+    servers = dict(cfg.mcp_servers or {})
+    errors: list[str] = []
+    added: list[str] = []
+    for name, server in payload.items():
+        if not isinstance(name, str) or not _MCP_NAME_PATTERN.fullmatch(name):
+            errors.append(f"{name}: 服务名只能包含字母、数字、下划线、点或连字符。")
+            continue
+        error = check_mcp_server(name, server)
+        if error:
+            errors.append(error)
+            continue
+        servers[name] = server
+        added.append(name)
+    if errors:
+        print_error("以下服务未导入：\n" + "\n".join(f"  - {item}" for item in errors))
+    if not added:
+        return cfg
+    print_info(f"已导入 {len(added)} 个服务：{', '.join(added)}")
+    return _with_mcp_servers(cfg, servers, enable=True)
+
+
+def _edit_mcp(cfg: GacaConfig) -> GacaConfig:
+    """MCP 子菜单：开关、增删改服务、粘贴 JSON；Esc 只返回上一级。"""
+    while True:
+        console.print()
+        index = select("MCP 工具", _mcp_menu(cfg))
+        if index is None:
+            return cfg
+        if index == 0:
+            enabled = Confirm.ask("启用 MCP 工具？", default=bool(cfg.mcp_enabled))
+            cfg = _with_mcp_servers(cfg, dict(cfg.mcp_servers or {}), enable=enabled)
+        elif index == 1:
+            cfg = _add_mcp_server(cfg)
+        elif index == 2:
+            cfg = _edit_one_mcp_server(cfg)
+        elif index == 3:
+            cfg = _remove_mcp_server(cfg)
+        elif index == 4:
+            cfg = _paste_mcp_json(cfg)
+        else:
+            return cfg
+
+
 def _edit_flow(existing: GacaConfig) -> GacaConfig | None:
     """编辑菜单：每次只改一项，改完回到菜单，直到「完成并保存」。"""
     cfg = existing
@@ -365,8 +624,10 @@ def _edit_flow(existing: GacaConfig) -> GacaConfig | None:
             cfg = _edit_api_key(cfg)
         elif action == "model":
             cfg = _edit_model(cfg)
-        else:
+        elif action == "debug":
             cfg = _edit_debug(cfg)
+        elif action == "mcp":
+            cfg = _edit_mcp(cfg)
 
 
 def _preview(cfg: GacaConfig) -> None:
@@ -386,11 +647,16 @@ def _preview(cfg: GacaConfig) -> None:
     console.print(f"  模型列表  {', '.join(cfg.models)}")
     console.print(f"  默认模型  [bold]{cfg.model}[/]")
     console.print(f"  调试模式  {'开' if cfg.debug else '关'}")
+    console.print(
+        f"  MCP 工具  {'开' if cfg.mcp_enabled else '关'} · {len(cfg.mcp_servers or {})} 个服务"
+    )
 
 
 def _has_config(cfg: GacaConfig) -> bool:
     """任一项已填写即视为「已配置」，进入编辑模式。"""
     if cfg.model or cfg.models or cfg.providers:
+        return True
+    if cfg.mcp_enabled or cfg.mcp_servers:
         return True
     return any(getattr(cfg, f"{name}_api_key") for name in BUILTIN_PROVIDERS)
 

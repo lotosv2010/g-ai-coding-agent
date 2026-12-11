@@ -1,0 +1,187 @@
+# 011 第三方 MCP 接入
+
+## 目标
+
+把任意第三方 MCP 服务接进 Agent，让模型拿到该服务提供的工具，同时收在 `mcps` 层内，
+不碰分层与沙盒约束。用户不需要写代码，也不需要设环境变量：
+
+- `gaca init` 的向导里开关 MCP、增删改服务、粘贴 JSON 配置；
+- REPL 里 `/mcp` 查看已配置的服务、连接状态与各自的工具；
+- 配置沿用 Claude Desktop 的 `mcpServers` 结构，stdio（`command`/`args`）与
+  remote（`url`/`headers`）都能用。
+
+```json
+{
+  "mcpServers": {
+    "playwright": { "command": "npx", "args": ["@playwright/mcp@latest"] }
+  }
+}
+```
+
+| 能力 | 落点 |
+| --- | --- |
+| 配置项 | `Settings.mcp_enabled`（默认 `False`）、`Settings.mcp_servers`（默认 `{}`） |
+| 接入实现 | `mcps/client.py::load_mcp_tools()` → `McpToolHandle` |
+| 配置校验 | `mcps/client.py::check_mcp_server()`，向导与粘贴 JSON 共用 |
+| 向导入口 | `cli/wizard.py::_edit_mcp()`，首启 `_full_flow` 末尾直达 |
+| 状态查询 | `/mcp` → `cli/render.py::print_mcp_status()` |
+| 工具注入 | `agents/build_agent(mcp_tools=...)`，启用时追加 MCP 系统提示段 |
+| 生命周期 | `cli/run_repl` 预取一次 → `_Session` 持有 → 进程退出 `aclose()` |
+| 中断兜底 | `mcp_elicitation` 自动拒绝，不让 REPL 静默挂在中断上 |
+
+## 决策
+
+| 决策点 | 选择 | 原因 |
+| --- | --- | --- |
+| 配置入口 | `gaca init` 向导 + `~/.gaca/config.json` | 用户诉求是「init 里能开」，不引入第二套配置流程 |
+| 环境变量方式 | 不作为推荐入口 | `GAI_MCP_*` 仍能被 `BaseSettings` 读到，但文档与向导只讲配置文件；多服务 JSON 塞进单行环境变量不可维护 |
+| 主开关 | 默认关闭 | 首次启用会拉起子进程（如 npx 下载浏览器），默认关才不拖慢普通会话 |
+| 配置来源 | 只读 `Settings`，不读 `.mcp.json` | 与 `005` 的环境变量 + 配置文件体系一致，少一条解析路径 |
+| 键名兼容 | `store._read_json` 顶层 `mcpServers` → `mcp_servers` | 用户粘贴的是 camelCase；只归一化顶层，内部键保持 fastmcp 原样 |
+| 不用 `validation_alias` | 放在读取出口 | pydantic 别名会污染 `save_config` 的写回格式（会写出 `mcpServers`） |
+| 服务配置结构 | 原样保存用户 dict | `MCPConfig.to_dict()` 会注入 `transport` 等默认字段，往返会污染配置；只用 `from_dict` 校验 |
+| 校验先行 | `check_mcp_server` 自查 `command` / `url` | fastmcp 对缺字段、类型错误统一报 `At least one of 'tools'…`，用户看不懂 |
+| MCP 客户端 | `fastmcp.Client` + `MCPConfigTransport` | 裸字符串 target 只接受 http/https，Windows 路径 `C:\...` 会被 scheme 校验拒绝 |
+| 协议模式 | `mode="legacy"` | 第三方托管 MCP 不 legacy 会卡协议协商（`docs/pitfalls.md:85`） |
+| 转 LangChain 工具 | `langchain.mcp.MCPAdapter` | 不是 `langchain-mcp-adapters`（`docs/pitfalls.md:86`） |
+| 失败处理 | 任何异常软着陆成 `McpToolHandle(error=...)` | 命令缺失、下载失败、服务崩溃都只降级成「无工具 + 提示」，会话照常 |
+| 生命周期 | 预取一次、`/model` 复用、退出关闭 | 每次重建都拉新进程太慢；Windows 不关会残留孤儿进程 |
+| 审批 | 不把 MCP 工具加进 `interrupt_on` | 第三方工具不落工作区，风险面小于 `execute`；主开关默认关即是边界 |
+| 服务端索输入 | `mcp_elicitation` 自动拒绝 | `pending_approvals()` 对它返回空，不兜底会静默挂起 |
+| Esc 语义 | 向导里回到上一级，不取消整场 init | 用户只是想退出子菜单，不该丢掉已填的模型配置 |
+
+## 分层
+
+```
+config ← mcps ← agents ← cli
+```
+
+- `mcps/` 只依赖 `config`；`langchain.mcp` / `fastmcp` 的 import 全部收在函数体内，
+  且 beta 模块的 import 必须写在 `suppress_langchain_beta_warning()` 的 `with` 块里
+  （contextvar 出了块就失效）。
+- `agents/` 只收 `Sequence[BaseTool]`，不认识 MCP；`mcp=bool(mcp_tools)` 只决定是否
+  追加提示段（在 `format()` 之后拼接，避免模板里的 `{` 炸掉）。
+- `cli/` 用 `McpToolHandle` 拿工具与错误说明，不 import `fastmcp` / `langchain.mcp`；
+  向导只调 `check_mcp_server` 做校验，不建连接。
+- 预取是异步、`build_agent` 是同步：CLI 先 `await load_mcp_tools(settings)`，
+  再把 `mcp.tools` 传进 `build_agent`。
+
+## 后端
+
+`mcps/client.py`：
+
+```python
+@dataclass(slots=True)
+class McpToolHandle:
+    tools: list[BaseTool]
+    servers: tuple[str, ...]
+    tool_names: dict[str, tuple[str, ...]]   # 服务名 → 工具名，供 /mcp 展示
+    error: str | None
+    @property
+    def enabled(self) -> bool
+    async def aclose(self) -> None           # 幂等，异常吞掉
+
+def check_mcp_server(name: str, server: dict[str, Any]) -> str | None
+async def load_mcp_tools(settings: Settings) -> McpToolHandle
+```
+
+连接链路：
+
+```python
+config = MCPConfig.from_dict({"mcpServers": servers})
+client = Client(MCPConfigTransport(config), mode="legacy", timeout=300)
+adapter = MCPAdapter(client)
+tools = await adapter.list_tools()
+```
+
+- 空 `mcpServers` 在 `MCPConfigTransport` 里抛 `ValueError`；这里提前判空并给出可读错误。
+- 单 server 时工具名无前缀；多 server 时 `MCPConfigTransport` 会加 `{server}_{tool}` 前缀，
+  `_group_tools()` 按「最长服务名优先」把工具归回各自服务，供 `/mcp` 分组展示。
+- 关闭走 `await adapter.__aexit__(None, None, None)`（转发给内部的 `ClientGroup`），
+  没有 `client.close()` 这种写法。
+- 工具脱离 adapter 上下文仍可调用，所以预取后到进程退出之间不需要保持上下文。
+
+## 向导
+
+入口两处：
+
+| 场景 | 路径 |
+| --- | --- |
+| 首次 `gaca init` | `_full_flow` 走完模型源 / 地址 / 凭证 / 模型后，直接进 `_edit_mcp` |
+| 已配置后 `gaca init` | 编辑菜单第 6 项「MCP 工具」，与模型项并列 |
+
+`_edit_mcp` 子菜单：
+
+| 菜单项 | 行为 |
+| --- | --- |
+| 开关 | `Confirm.ask` 写 `mcp_enabled`；关闭时显式写 `False`，不会被 `exclude_none` 吞掉 |
+| 添加服务 | 问名（`[a-zA-Z0-9][a-zA-Z0-9_.-]*`，查重）→ 选连接方式 → 逐项填写 → 校验重填 |
+| 编辑服务 | 选服务 → 用现有值做默认值重填；切连接方式时只带同名可复用字段 |
+| 删除服务 | 选服务 → 二次确认；不自动关主开关 |
+| 粘贴 JSON | 逐行读入直到空行，`json.loads`；支持整段或 `{"mcpServers": {...}}`；逐条校验，失败项单独提示、成功项合并 |
+| 返回 | 回上一级，不丢已改内容 |
+
+- 添加成功后若主开关原本关闭，自动开启并提示。
+- 校验失败不退出向导，直接带着已填值重来（`_ask_stdio_server` / `_ask_remote_server` 循环）。
+- 写回一律走 `_with_mcp_servers()`，只替换 `mcp_servers`（和可选的开关），其余字段
+  `model_dump` 原样带过。
+
+## 配置
+
+配置文件（`~/.gaca/config.json`，项目级 `.gaca/config.json` 可覆盖）：
+
+| 项 | 默认 | 说明 |
+| --- | --- | --- |
+| `mcp_enabled` | `false` | 主开关；顶层也接受 `mcpEnabled` |
+| `mcp_servers` | `{}` | 服务表；顶层也接受 `mcpServers` |
+| `<name>.command` | — | stdio：启动命令，如 `npx` |
+| `<name>.args` | — | stdio：参数数组，如 `["@playwright/mcp@latest"]` |
+| `<name>.env` | — | stdio：**替换**而非合并进程环境；代理变量要显式写 |
+| `<name>.cwd` / `<name>.timeout`（毫秒） | — | stdio：透传给 fastmcp |
+| `<name>.url` | — | remote：服务地址，如 `https://host/mcp` |
+| `<name>.headers` | — | remote：请求头，如鉴权 token |
+
+`command` 与 `url` 至少配一个；两个都写时 fastmcp 按自身规则处理，向导不拦。
+配置文件仍是顶层整键覆盖（`005`）：项目级要覆盖用户级，就把整张 `mcp_servers` 写全。
+文档示例建议钉版本号，`@latest` 不可复现。
+
+## 安全边界
+
+- 主开关默认关，只有配置里显式开启才会拉起子进程；关闭时零子进程、零工具。
+- 第三方服务的工具名由服务自身决定，不做前缀改名（多服务时由 `MCPConfigTransport`
+  统一加 `{server}_` 前缀）；向导只限制**服务名**字符集。
+- MCP 工具不在 `interrupt_on` 里，运行时不会逐次审批——这是有意的取舍，主开关即边界；
+  需要更严时关闭开关即可。
+- 截图 / 下载等落盘路径由各服务自己的参数决定（如 Playwright 的 `--output-dir`），
+  `mcps` 层不介入，也不保证落在 `RuntimePaths.workspace_root` 内；不要在全局开启
+  会写工作区外路径的服务而不检查其参数。
+
+## 中断
+
+- `mcp_elicitation` 的形状是 `{type, tool_name, requests}`，**没有** `action_requests`，
+  所以 `pending_approvals()` 对它返回空。
+- `agents/approval.py` 提供 `pending_elicitations()` / `decline_elicitations()`：
+  后者按 `requests` 的每个 key 补 `{"action": "decline"}`——`_build_responses` 要求覆盖
+  全部 key，缺一个就 `ValueError`。
+- `cli/repl.py::_consume` 在审批为空时检测 elicitation：打印「已自动拒绝」并用
+  `Command(resume={"responses": ...})` 继续，绝不静默挂起。
+- 普通审批的 `ApprovalRequest` 摘要从「`args["command"]`」扩展为按
+  `command → url → element → ref → text → selector → path` 取首个字符串，MCP 工具才有提示行。
+
+## 验收
+
+1. 不配置 MCP：`mcp_enabled is False`、`mcp_servers == {}`，启动不拉起任何子进程，`/mcp` 显示「未启用」。
+2. 首次 `gaca init` 走完模型配置后直接进 MCP 子菜单；添加一个 stdio 服务后配置里出现
+   `mcp_enabled: true` 与该服务原始 dict（无 `transport` 等注入字段）。
+3. `gaca init` 编辑菜单第 6 项进入 MCP：开关、添加、编辑、删除、粘贴 JSON 均生效；
+   子菜单里按 Esc 回到编辑菜单且不丢已改内容。
+4. 粘贴 `{"mcpServers": {"playwright": {"command": "npx", "args": [...]}}}`：导入成功；
+   粘贴 `{}` 或 `{"x": {"command": 123}}`：给出中文错误且不写入。
+5. `check_mcp_server` 用例：空名、非 dict、`{}`、`command: 123`、合法 stdio、合法 remote
+   分别返回预期文案 / `None`。
+6. 配置文件写 `mcpEnabled` / `mcpServers`：`load_file_config()` 读回 `mcp_enabled` / `mcp_servers`。
+7. 启用后 `/mcp` 逐服务列出「√ 已连接 · K 个工具」或「× 无工具」，附工具名与总数。
+8. 命令不存在 / 服务启动失败：打印「MCP 服务不可用：…」，会话仍可正常对话，`/mcp` 显示「启动失败」。
+9. `/model` 切换模型后子进程 PID 不变（工具复用，不重连）。
+10. 退出 REPL 后无残留 MCP 子进程。
+11. `mcp_elicitation` 中断：打印提示并自动拒绝，图从暂停处继续。

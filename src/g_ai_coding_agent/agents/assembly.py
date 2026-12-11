@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -81,15 +82,25 @@ _NO_EXECUTION = (
     "需要跑代码时说明原因，不要反复重试。"
 )
 
+_MCP_SECTION = """
+- 另有第三方 MCP 服务提供的工具，可直接调用（清单见 `/mcp`）。
+  它们运行在独立的 MCP 进程或远程服务里，操作不落工作区；
+  返回的文件路径、截图位置等照实引用，不要自行改写。"""
+
 #: 未启用执行时的提示词（`GAI_EXECUTOR=off` 或装配了自定义后端）。
 DEFAULT_SYSTEM_PROMPT = _BASE_SYSTEM_PROMPT.format(execution=_NO_EXECUTION)
 
 
-def _system_prompt(workdir: str | None) -> str:
-    """启用执行时把命令工作目录与 shell 约定写进提示；否则退回纯文件模式的说明。"""
+def _system_prompt(workdir: str | None, *, mcp: bool = False) -> str:
+    """启用执行时把命令工作目录与 shell 约定写进提示；否则退回纯文件模式的说明。
+
+    MCP 段在 `format()` 之后拼接，避免用户文案里的 `{` 被当成模板占位符。
+    """
     if workdir is None:
-        return DEFAULT_SYSTEM_PROMPT
-    return _BASE_SYSTEM_PROMPT.format(execution=_EXECUTION_SECTION.format(workdir=workdir))
+        prompt = DEFAULT_SYSTEM_PROMPT
+    else:
+        prompt = _BASE_SYSTEM_PROMPT.format(execution=_EXECUTION_SECTION.format(workdir=workdir))
+    return f"{prompt}{_MCP_SECTION}" if mcp else prompt
 
 
 #: 全局身份与语气只由用户维护；精确到文件名，不能用通配符（会误伤目录删除）。
@@ -212,6 +223,7 @@ def build_agent(
     backend: BackendProtocol | None = None,
     store: BaseStore | None = None,
     sandbox: ResolvedExecutor | None = None,
+    mcp_tools: Sequence[BaseTool] | None = None,
 ) -> AgentBundle:
     """按模型名装配 deepagent。
 
@@ -221,10 +233,11 @@ def build_agent(
     - `backend`：留空装配「工作区 + 两层记忆」的 `CompositeBackend`
     - `store`：跨会话记忆入口，本阶段固定 None，预留给后续接入
     - `sandbox`：沿用上一次的解析结果（`/model` 重建时用），留空则按配置探测
+    - `mcp_tools`：`mcps` 层预取的第三方 MCP 工具，直接并进工具表
 
     记忆与命令执行仅在默认 `backend=None` 时启用：显式传入的后端不一定有记忆路由，
     也不保证能执行命令。`/model` 重建 agent 时沿用同一个 `paths` 与 `sandbox`，
-    避免重复探测 wsl / docker。
+    避免重复探测 wsl / docker。MCP 工具独立于后端，总是并入。
 
     `ProviderConfigError` 原样上抛，供 CLI 提示「运行 `gaca init`」。
     """
@@ -237,7 +250,7 @@ def build_agent(
     middleware: list[Any] = []
     memory_sources: list[str] | None = None
     interrupt_on: dict[str, Any] | None = None
-    system_prompt = DEFAULT_SYSTEM_PROMPT
+    workdir: str | None = None
     sandbox_state: ResolvedExecutor | None = None
 
     if backend is None:
@@ -267,7 +280,10 @@ def build_agent(
                 workdir=executor.workdir,
                 approval=settings.execute_approval or "dangerous",
             )
-            system_prompt = _system_prompt(executor.workdir)
+            workdir = executor.workdir
+
+    all_tools = [*tools, *(mcp_tools or ())]
+    system_prompt = _system_prompt(workdir, mcp=bool(mcp_tools))
 
     try:
         agent = create_deep_agent(
@@ -276,7 +292,7 @@ def build_agent(
             checkpointer=checkpointer,
             backend=backend,
             permissions=permissions,
-            tools=tools or None,
+            tools=all_tools or None,
             middleware=middleware,
             interrupt_on=interrupt_on,
             # 传 memory 让内置 MemoryMiddleware 占住 prompt-caching 之后的尾部位，
