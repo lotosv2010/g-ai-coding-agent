@@ -79,7 +79,7 @@ def parse_command(line: str) -> Command:
 def help_text() -> str:
     """按 `COMMANDS` 生成帮助文本，宽度按最长用法对齐。"""
     width = max(len(spec.usage) for spec in COMMANDS)
-    lines = ["[bold]可用命令[/]"]
+    lines = ["[bold]◆ 可用命令[/]"]
     for spec in COMMANDS:
         lines.append(f"  [cyan]{spec.usage:<{width}}[/]  {spec.summary}")
     return "\n".join(lines)

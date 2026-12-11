@@ -1,7 +1,7 @@
 """`--trace` 逐步渲染：模型步骤、工具调用与结果。
 
-过程信息（步骤、推理、工具调用与结果）统一灰色，行首带 `AGENT` /
-`AGENT【调用工具】` 这类前缀；本轮最终回答用终端默认前景色（白色）输出。
+过程信息（步骤、推理、工具调用与结果）统一用图标打头、灰色正文，按层级缩进；
+本轮最终回答用终端默认前景色（白色）输出。
 """
 
 from __future__ import annotations
@@ -12,18 +12,27 @@ from typing import Any
 
 from rich.text import Text
 
-from .render import ReasoningStream, chunk_reasoning, chunk_text, console, print_markdown
+from .render import (
+    ICON_CALL,
+    ICON_DONE,
+    ICON_FAIL,
+    ICON_NOTE,
+    ICON_OK,
+    ICON_STEP,
+    ICON_THINK,
+    ICON_USER,
+    ReasoningStream,
+    chunk_reasoning,
+    chunk_text,
+    console,
+    print_event,
+    print_markdown,
+)
 
-#: 前缀加粗但仍为灰色；正文统一 dim，和白色的最终回答区分开。
-_ROLE_STYLE = "bold dim"
+#: 步骤标题；正文统一 dim，和白色的最终回答区分开。
+_STEP_ICON_STYLE = "bold cyan"
+_STEP_LABEL_STYLE = "bold dim"
 _BODY_STYLE = "dim"
-
-PREFIX_AGENT = "AGENT"
-PREFIX_CALL = "AGENT【调用工具】"
-PREFIX_RESULT = "AGENT【工具结果】"
-PREFIX_ERROR = "AGENT【工具错误】"
-PREFIX_THINK = "AGENT【思考】"
-PREFIX_USER = "用户"
 
 #: 各工具最值得展示的入参；按优先级最多取两个，长文本入参（如 edit_file 的正文）不展开。
 _ARG_KEYS: dict[str, tuple[str, ...]] = {
@@ -42,18 +51,16 @@ _MAX_CALL = 96
 _MAX_PREVIEW = 76
 
 
-def print_log(prefix: str, body: str) -> None:
-    """灰色过程行：`前缀 + 两个空格 + 正文`。"""
-    line = Text()
-    line.append(prefix, style=_ROLE_STYLE)
-    line.append("  ", style=_BODY_STYLE)
-    line.append(body, style=_BODY_STYLE)
-    console.print(line)
-
-
 def print_user_input(text: str) -> None:
-    """回显本轮用户输入，与智能体过程日志同属灰色。"""
-    print_log(PREFIX_USER, text)
+    """回显本轮用户输入，用绿色与智能体的过程日志区分。"""
+    print_event(
+        ICON_USER,
+        "用户",
+        text,
+        icon_style="bold green",
+        label_style="bold green",
+        body_style="",
+    )
 
 
 class TraceRenderer:
@@ -64,6 +71,7 @@ class TraceRenderer:
         self._steps = 0
         self._started = time.perf_counter()
         self._call_started: dict[str, float] = {}
+        self._call_names: dict[str, str] = {}
         self._call_count = 0
         # 每个 langgraph_step 的用量取各 chunk 的最大值：不同供应商分别在
         # 首块（input）与尾块（output）上报，逐块累加会重复计数。
@@ -72,7 +80,7 @@ class TraceRenderer:
         # 本轮最后一条模型消息才作为最终回答用默认色输出。
         self._pending: list[str] = []
         # 思考内容不回放给模型，也不参与「最终回答」的判定，流到即打。
-        self._thinking = ReasoningStream(header=PREFIX_THINK)
+        self._thinking = ReasoningStream(header=f"{ICON_THINK} 思考")
 
     def on_model_chunk(self, chunk: Any, meta: dict[str, Any]) -> None:
         """模型节点收到 token：步骤切换时先收尾上一段，再打步骤标题。"""
@@ -83,7 +91,14 @@ class TraceRenderer:
             # 能进入下一步说明上一条模型消息已经引出工具调用，是中间输出。
             self._thinking.finish()
             self._flush(intermediate=True)
-            print_log(PREFIX_AGENT, f"步骤 {self._steps} · 模型推理")
+            print_event(
+                ICON_STEP,
+                "AGENT",
+                f"步骤 {self._steps} · 模型推理",
+                icon_style=_STEP_ICON_STYLE,
+                label_style=_STEP_LABEL_STYLE,
+                body_style=_BODY_STYLE,
+            )
         reasoning = chunk_reasoning(chunk)
         if reasoning:
             self._thinking.feed(reasoning)
@@ -105,12 +120,19 @@ class TraceRenderer:
             self._flush(intermediate=True)
             self._call_started[call_id] = time.perf_counter()
             self._call_count += 1
+            self._call_names[call_id] = str(payload.get("tool_name") or "tool")
             self._print_call(str(payload.get("tool_name") or "tool"), payload.get("input"))
         elif event == "tool-finished":
             self._print_result(payload.get("output"), call_id=call_id)
         elif event == "tool-error":
             body = _truncate(_one_line(str(payload.get("message") or "未知错误")), _MAX_CALL)
-            print_log(PREFIX_ERROR, f"× {body} · {self._elapsed(call_id):.2f}s")
+            name = self._call_names.pop(call_id, "tool")
+            line = Text("  ")
+            line.append(f"{ICON_FAIL} ", style="bold red")
+            line.append(name, style="red")
+            line.append(f"  {body}", style="dim red")
+            line.append(f" · {self._elapsed(call_id):.2f}s", style="dim red")
+            console.print(line)
 
     def finish(self) -> None:
         """本轮收尾：最后一段模型文本作为最终回答，然后一行灰色统计。"""
@@ -123,7 +145,14 @@ class TraceRenderer:
         if tokens:
             parts.append(f"{tokens:,} tokens")
         parts.append(f"{time.perf_counter() - self._started:.1f}s")
-        print_log(PREFIX_AGENT, "完成 · " + " · ".join(parts))
+        print_event(
+            ICON_DONE,
+            "完成",
+            " · ".join(parts),
+            icon_style="bold green",
+            label_style="bold",
+            body_style=_BODY_STYLE,
+        )
 
     # ---------- 内部 ----------
 
@@ -134,23 +163,33 @@ class TraceRenderer:
         if not text:
             return
         if intermediate:
-            print_log(PREFIX_AGENT, text)
+            print_event(ICON_NOTE, body=text, icon_style="dim", indent=2)
         else:
             # 最终回答按 Markdown 渲染；过程行保持灰色原文，避免样式打架。
             print_markdown(text)
 
     def _print_call(self, name: str, payload: Any) -> None:
         detail = format_tool_args(name, payload)
-        body = name if not detail else f"{name}  {_truncate(detail, _MAX_CALL)}"
-        print_log(PREFIX_CALL, body)
+        line = Text("  ")
+        line.append(f"{ICON_CALL} ", style="cyan")
+        line.append(name, style="bold cyan")
+        if detail:
+            line.append(f"  {_truncate(detail, _MAX_CALL)}", style=_BODY_STYLE)
+        console.print(line)
 
     def _print_result(self, output: Any, *, call_id: str) -> None:
         ok = getattr(output, "status", "success") != "error"
+        name = self._call_names.pop(call_id, "tool")
         preview, extra = _preview(_output_text(output))
-        body = ("√ " if ok else "× ") + (preview or ("完成" if ok else "失败"))
+        body = preview or ("完成" if ok else "失败")
         stats = [item for item in (extra, f"{self._elapsed(call_id):.2f}s") if item]
-        body += " · " + " · ".join(stats)
-        print_log(PREFIX_RESULT, body)
+        line = Text("  ")
+        line.append(f"{ICON_OK if ok else ICON_FAIL} ", style="bold green" if ok else "bold red")
+        line.append(name, style="cyan" if ok else "red")
+        line.append(f"  {body}", style=_BODY_STYLE if ok else "dim red")
+        if stats:
+            line.append(" · " + " · ".join(stats), style=_BODY_STYLE)
+        console.print(line)
 
     def _elapsed(self, call_id: str) -> float:
         started = self._call_started.pop(call_id, None)

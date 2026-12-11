@@ -10,6 +10,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from rich.text import Text
+
 from g_ai_coding_agent.agents import ApprovalRequest, resume_command
 
 from .render import console, print_info
@@ -26,7 +28,12 @@ def review(requests: Sequence[ApprovalRequest]) -> Any:
     approved: list[bool] = []
     for request in requests:
         console.print()
-        console.print(request.reason or f"命令：{request.command}", style="yellow")
+        console.print(
+            Text.assemble(
+                ("▲ ", "bold yellow"),
+                (request.reason or f"命令：{request.command}", "yellow"),
+            )
+        )
         index = select(
             "是否执行该命令？",
             [

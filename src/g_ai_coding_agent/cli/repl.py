@@ -352,7 +352,7 @@ class _Session:
                 continue
             await self.ask(line)
 
-        console.print("[dim]Goodbye.[/]")
+        console.print("[dim]★ Goodbye.[/]")
 
     def _pick_command(self) -> CommandSpec | None:
         """输入 `/` 时列出全部命令；返回选中的定义，Esc 返回 None。"""

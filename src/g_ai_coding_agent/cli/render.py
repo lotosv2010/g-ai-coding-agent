@@ -24,6 +24,21 @@ if TYPE_CHECKING:
 #: 主输出（stdout）；提示语也用同一个 Console，保证顺序。
 console = Console()
 
+#: 过程行图标。只用 GBK 码表内可编码的字符：旧 Windows 控制台按 GBK 输出，
+#: emoji 与 `▶ ✓ ✗ ⚠ ❯` 这类常见图标会抛 `UnicodeEncodeError`。
+ICON_STEP = "◆"
+ICON_CALL = "→"
+ICON_OK = "√"
+ICON_FAIL = "×"
+ICON_DONE = "★"
+ICON_INFO = "·"
+ICON_NOTE = "·"
+ICON_USER = "●"
+ICON_MODEL = "◆"
+ICON_PATH = "■"
+ICON_EXEC = "▲"
+ICON_THINK = "…"
+
 #: 错误单独走 stderr，便于脚本区分。
 error_console = Console(stderr=True)
 
@@ -61,14 +76,17 @@ def print_banner(
     info.append("gaca", style="bold cyan")
     info.append(f" v{package_version()}", style="dim")
     info.append("\n")
+    info.append(f"{ICON_MODEL} ", style="cyan")
     info.append(model_label, style="bold")
     info.append(" · API Usage Billing", style="dim")
     if workspace is not None:
         info.append("\n")
+        info.append(f"{ICON_PATH} ", style="cyan")
         info.append(str(workspace), style="dim")
     # 未启用执行（off 或环境不可用）时不加这行，保持原来的三行欢迎页。
     if sandbox is not None and sandbox.workdir and sandbox.kind != "off":
         info.append("\n")
+        info.append(f"{ICON_EXEC} ", style="cyan")
         info.append(f"执行 {sandbox.kind} · {sandbox.workdir}", style="dim")
 
     grid = Table.grid(padding=(0, 2))
@@ -81,8 +99,29 @@ def print_banner(
     console.print()
 
 
+def print_event(
+    icon: str,
+    label: str = "",
+    body: str = "",
+    *,
+    icon_style: str = "bold cyan",
+    label_style: str = "bold",
+    body_style: str = "dim",
+    indent: int = 0,
+) -> None:
+    """一行带图标的过程输出：`图标 标签  正文`，各段独立着色。"""
+    line = Text(" " * indent)
+    line.append(icon, style=icon_style)
+    if label:
+        line.append(" " + label, style=label_style)
+    if body:
+        line.append(" " if not label else "  ", style=body_style)
+        line.append(body, style=body_style)
+    console.print(line)
+
+
 def print_info(message: str) -> None:
-    console.print(message, style="dim")
+    print_event(ICON_INFO, body=message, icon_style="dim", indent=0)
 
 
 #: rich 渲染列表时写死的项目符号 U+2022；GBK（旧 Windows 控制台）编码不了。
@@ -192,7 +231,7 @@ def chunk_reasoning(chunk: object) -> str:
 
 
 #: 思考段标题；只含 ASCII 与常用汉字，GBK 可编码。
-_THINK_HEADER = "思考"
+_THINK_HEADER = f"{ICON_THINK} 思考"
 
 
 class ReasoningStream:
@@ -382,7 +421,7 @@ class Spinner:
 
 
 def print_error(message: str) -> None:
-    error_console.print(message, style="bold red")
+    error_console.print(Text.assemble((f"{ICON_FAIL} ", "bold red"), (message, "bold red")))
 
 
 def print_models(models: dict[str, str], current: str) -> None:
@@ -393,7 +432,9 @@ def print_models(models: dict[str, str], current: str) -> None:
         console.print(f"当前模型：[bold]{current}[/]")
         return
 
-    table = Table(title="可用模型", show_header=False, box=None, padding=(0, 2))
+    table = Table(
+        title=f"{ICON_STEP} 可用模型", show_header=False, box=None, padding=(0, 2)
+    )
     table.add_column(style="cyan", no_wrap=True)
     table.add_column(style="dim")
     for name, target in sorted(models.items()):
@@ -414,6 +455,7 @@ def print_session_banner(
     head = preview or "（空会话）"
     console.print(
         Text.assemble(
+            (f"{ICON_STEP} ", "bold cyan"),
             ("已恢复会话", "cyan"),
             (f" · {format_local_time(updated_at)}", "dim"),
             (f" · {model or '未知模型'}", "dim"),
@@ -424,16 +466,23 @@ def print_session_banner(
 
 
 def print_tool_start(name: str, detail: str = "") -> None:
-    """工具调用开始：一行 dim，避免和模型回复混在一起。"""
-    line = Text("  * ", style="dim")
-    line.append(name, style="cyan")
+    """工具调用开始：`→ 名称  入参`，与模型回答分开。"""
+    line = Text("  ")
+    line.append(f"{ICON_CALL} ", style="cyan")
+    line.append(name, style="bold cyan")
     if detail:
         line.append(f"  {detail}", style="dim")
     console.print(line)
 
 
 def print_tool_error(name: str, message: str) -> None:
-    error_console.print(Text(f"  ! {name}: {message}", style="yellow"))
+    error_console.print(
+        Text.assemble(
+            (f"  {ICON_FAIL} ", "bold red"),
+            (name, "red"),
+            (f": {message}", "dim red"),
+        )
+    )
 
 
 def print_incomplete_turn() -> None:
@@ -460,7 +509,7 @@ def print_memory_status(
         print_info("没有可注入的记忆文件。")
         return
 
-    table = Table(title="长期记忆（全局 / 项目）", box=None, padding=(0, 2))
+    table = Table(title=f"{ICON_STEP} 长期记忆（全局 / 项目）", box=None, padding=(0, 2))
     table.add_column("文件", style="cyan", no_wrap=True)
     table.add_column("字符", justify="right")
     table.add_column("预算", justify="right", style="dim")
@@ -495,7 +544,9 @@ def print_memory_status(
 def print_sandbox_status(status: ExecutorStatus | None, *, approval: str) -> None:
     """`/sandbox`：执行器、工作目录、审批模式与不可用原因。"""
     if status is None or status.kind == "off":
-        console.print(Text.assemble(("命令执行", "bold"), (" · 关闭", "yellow")))
+        console.print(
+            Text.assemble((f"{ICON_EXEC} ", "bold cyan"), ("命令执行", "bold"), (" · 关闭", "yellow"))
+        )
         if status is not None and status.detail:
             console.print(Text(status.detail, style="dim"))
         console.print(
@@ -506,11 +557,23 @@ def print_sandbox_status(status: ExecutorStatus | None, *, approval: str) -> Non
         )
         return
     if not status.workdir:
-        console.print(Text.assemble(("命令执行", "bold"), (f" · {status.kind} 不可用", "yellow")))
+        console.print(
+            Text.assemble(
+                (f"{ICON_EXEC} ", "bold cyan"),
+                ("命令执行", "bold"),
+                (f" · {status.kind} 不可用", "yellow"),
+            )
+        )
         console.print(Text(status.detail, style="dim"))
         return
 
-    console.print(Text.assemble(("命令执行", "bold"), (f" · {status.kind}", "cyan")))
+    console.print(
+        Text.assemble(
+            (f"{ICON_EXEC} ", "bold cyan"),
+            ("命令执行", "bold"),
+            (f" · {status.kind}", "cyan"),
+        )
+    )
     console.print(Text(f"工作目录：{status.workdir}", style="dim"))
     mode = {
         "dangerous": "危险命令先确认",
