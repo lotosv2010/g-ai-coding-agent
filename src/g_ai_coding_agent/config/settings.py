@@ -98,7 +98,7 @@ class Settings(BaseSettings):
     workspace_dir: Path | None = Field(
         default=None,
         description=(
-            "智能体文件工作区根目录；缺省为 `<状态目录>/workspace`（启动目录不写入），"
+            "智能体文件工作区根目录；缺省为启动目录（智能体新建的项目落在用户当前目录），"
             "相对路径按项目根解析。`--workspace` 优先于本项。"
         ),
     )

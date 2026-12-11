@@ -13,10 +13,10 @@ CONFIG_DIR_NAME = ".gaca"
 CONFIG_FILE_NAME = "config.json"
 GLOBAL_MEMORY_DIR_NAME = "memory"
 PROJECTS_DIR_NAME = "projects"
-#: 缺省工作区在状态目录下的子目录名。
-WORKSPACE_DIR_NAME = "workspace"
 #: stdio MCP 子进程的缺省 cwd 在状态目录下的子目录名。
 MCP_DIR_NAME = "mcp"
+#: 命令完整输出等临时文件的存放目录名（状态目录下，不落工作区）。
+LOGS_DIR_NAME = "logs"
 
 #: 项目 key 长度上限；超出时截断并追加哈希后缀。
 _MAX_KEY_LEN = 64

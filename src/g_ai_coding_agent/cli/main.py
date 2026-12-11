@@ -124,8 +124,8 @@ def main(
         None,
         "--workspace",
         "-w",
-        help="工作区目录（智能体可写的根）；缺省为 <状态目录>/workspace，启动目录不写入。"
-        "指定后该目录同时作为项目根与工作区，例如 `-w .` 直接操作当前项目。",
+        help="工作区目录（智能体可写的根）；缺省为启动目录（当前目录）。"
+        "指定后该目录同时作为项目根与工作区。",
         file_okay=False,
         dir_okay=True,
         resolve_path=False,

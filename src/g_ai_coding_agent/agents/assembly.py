@@ -35,7 +35,7 @@ from .memory import (
     ensure_memory_layout,
     memory_plan,
 )
-from .sandbox import SandboxExecBackend, build_execute_interrupt_on
+from .sandbox import LOGS_VIRTUAL_DIR, SandboxExecBackend, build_execute_interrupt_on
 
 logger = logging.getLogger(__name__)
 
@@ -48,13 +48,16 @@ __all__ = [
 
 _BASE_SYSTEM_PROMPT = """你是一个本地运行的 AI 编程智能体。
 
-- 工作区是虚拟根 `/`（启动时会打印它在宿主机上的真实路径）。它是本项目专用的目录，
-  与用户启动 gaca 的目录无关；要操作某个已有项目，需用户用 `gaca -w <目录>` 指定。
+- 工作区是虚拟根 `/`（启动时会打印它在宿主机上的真实路径）。缺省就是用户启动 gaca 的目录；
+  用户用 `gaca -w <目录>` 启动时，工作区是那个目录。新建项目、脚手架产物都建在工作区里，
+  不要把项目写到工作区之外，也不要写进 `~/.gaca` 状态目录（那里只放配置、会话库与记忆，
+  对用户不可见）。
   用文件工具（ls / read_file / write_file / edit_file / delete / glob / grep）
   读写其中的文件与子目录；`delete` 可删除文件，也可递归删除目录。
-- 工作区初始为空，目录可能尚不存在（首次 `write_file` 时自动创建），此时 `ls` 报
-  `path_not_found` 属正常。不要主动预建空目录或占位文件；等用户说明要做什么项目，
-  再按需求建对应的目录结构与文件。
+- 工作区可能已有内容，动手前先 `ls` 看清现状。不要主动预建空目录或占位文件；等用户说明
+  要做什么项目，再按需求建对应的目录结构与文件。
+- 工作区只放用户要的产物：不要在里面留日志、缓存或临时脚本（例如 `.gaca-create.log`）。
+  命令的完整输出由平台自动存到 `/logs/`；其他临时文件也写 `/logs/`，用完及时删除。
 - 展示目录内容时用树状结构：一个条目一行，用 `├──` / `└──` 连接；不要照抄工具返回的
   带引号方括号的列表，也不要压成一行空格分隔。`ls` 一次只列一层，需要看子目录再调用一次。
 {execution}
@@ -69,17 +72,18 @@ _BASE_SYSTEM_PROMPT = """你是一个本地运行的 AI 编程智能体。
 _EXECUTION_SECTION = """- 可以执行命令（`execute`），工作目录就是工作区根（执行环境里的真实路径：{workdir}），
   直接用相对路径，如 `npm install`、`npm run build`、`pytest`。
   - 文件工具里的虚拟路径 `/src/App.vue` 在 shell 里对应 `./src/App.vue`，不要写成 `/src/App.vue`。
-  - `/memory/`、`/global-memory/` 在 shell 里不可达，只能通过文件工具读写。
-  - 文件工具只能在工作区内读写；命令能访问宿主机，绝对路径一旦越出工作区会触发人工审批，
-    所以中间产物、日志都写在当前目录下，不要用 `/tmp`。
+  - `/memory/`、`/global-memory/`、`/logs/` 在 shell 里不可达，只能通过文件工具读写。
+  - 命令能访问宿主机，绝对路径一旦越出工作区会触发人工审批，所以命令产生的中间文件都放在
+    当前目录下（用完删除），不要用 `/tmp`。
   - 执行环境没有终端，不能交互。生成项目必须带非交互参数：
     - Vite：`npm create vite@latest my-app -- --template vue`
     - Next.js：`npx create-next-app@latest my-app --ts --eslint --app --no-src-dir --use-npm`
     - 其余脚手架同理；拿不准时补 `</dev/null` 兜底。
   - 安装依赖加 `--yes` / `-y`。命令默认超时 120 秒，`npm install` 这类长任务显式传
     `timeout=600`。
-  - 输出可能很长：重定向到工作区内的日志（`npm install > .gaca-build.log 2>&1`），
-    再用 `read_file` 分段查看，不要盯着被截断的终端输出反复重试。"""
+  - 输出可能很长：超过 10 万字符会被截断，平台会把完整输出保存到 `/logs/` 并在结果里给出
+    文件名，用 `read_file` 分段查看。不要自己往工作区里重定向日志，也不要留 `.gaca-*.log`
+    这类临时文件。"""
 
 _NO_EXECUTION = (
     "- 工作区以外的路径会被拒绝；本阶段没有命令执行工具（execute），"
@@ -173,11 +177,12 @@ def _memory_parts(
 
 
 class _WorkspaceBackend(CompositeBackend):
-    """根目录只列工作区自身条目；记忆挂载点仍可按虚拟路径读写。
+    """根目录只列工作区自身条目；记忆与日志挂载点仍可按虚拟路径读写。
 
     `CompositeBackend.ls("/")` 会把每个路由前缀当成根下的一项，智能体据此会以为
-    工作区里真有 `memory/`、`global-memory/` 两个目录，进而在整理目录时误删或误判。
-    记忆内容由中间件自动注入，不依赖 `ls` 发现，因此根列表不列这两个路由。
+    工作区里真有 `memory/`、`global-memory/`、`logs/` 这些目录，进而在整理目录时误删或误判。
+    记忆内容由中间件自动注入，日志路径由 `execute` 直接给出，都不依赖 `ls` 发现，
+    因此根列表不列这些路由。
     """
 
     def ls(self, path: str) -> LsResult:
@@ -197,7 +202,7 @@ def _build_backend(
     executor: Executor | None = None,
     timeout: int = 120,
 ) -> _WorkspaceBackend:
-    """工作区做默认根，两层记忆按虚拟前缀路由到各自的宿主目录。
+    """工作区做默认根，两层记忆与命令日志按虚拟前缀路由到状态目录。
 
     有执行器时默认根换成 `SandboxExecBackend`：文件方法仍落宿主机工作区，
     只是多出 `execute`（`supports_execution()` 因此为 True）。
@@ -206,7 +211,12 @@ def _build_backend(
     if executor is None:
         default = FilesystemBackend(root_dir=str(paths.workspace_root), virtual_mode=True)
     else:
-        default = SandboxExecBackend(str(paths.workspace_root), executor=executor, timeout=timeout)
+        default = SandboxExecBackend(
+            str(paths.workspace_root),
+            executor=executor,
+            timeout=timeout,
+            logs_dir=paths.logs_dir,
+        )
     return _WorkspaceBackend(
         default=default,
         routes={
@@ -215,6 +225,9 @@ def _build_backend(
             ),
             f"{GLOBAL_MEMORY_VIRTUAL_DIR}/": FilesystemBackend(
                 root_dir=str(paths.global_memory), virtual_mode=True
+            ),
+            f"{LOGS_VIRTUAL_DIR}/": FilesystemBackend(
+                root_dir=str(paths.logs_dir), virtual_mode=True
             ),
         },
     )
@@ -235,7 +248,7 @@ def build_agent(
 
     - `name`：别名 / `provider:model` / None，解析规则同 `llm.resolve_model`
     - `checkpointer`：会话持久化，`thread_id` 为会话键；传 None 则无多轮
-    - `paths`：`RuntimePaths`；留空按默认规则推导（工作区是 `<状态目录>/workspace`）
+    - `paths`：`RuntimePaths`；留空按默认规则推导（工作区是启动目录）
     - `backend`：留空装配「工作区 + 两层记忆」的 `CompositeBackend`
     - `store`：跨会话记忆入口，本阶段固定 None，预留给后续接入
     - `sandbox`：沿用上一次的解析结果（`/model` 重建时用），留空则按配置探测

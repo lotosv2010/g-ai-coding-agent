@@ -634,7 +634,7 @@ dev = [
 requires-dist = [
     { name = "aiosqlite", specifier = ">=0.20,<0.22" },
     { name = "deepagents", specifier = ">=0.7.46,<0.8" },
-    { name = "fastmcp", specifier = ">=4.2.7,<5" },
+    { name = "fastmcp", specifier = ">=4.2.7" },
     { name = "langchain", extras = ["mcp"], specifier = ">=1.5.2,<2" },
     { name = "langchain-anthropic", specifier = ">=1.9.0,<2" },
     { name = "langchain-openai", specifier = ">=1.8.8,<2" },

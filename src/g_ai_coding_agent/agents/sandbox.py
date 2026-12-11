@@ -11,9 +11,13 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from deepagents.backends import FilesystemBackend
 from deepagents.backends.protocol import ExecuteResponse, SandboxBackendProtocol
@@ -21,9 +25,19 @@ from deepagents.backends.protocol import ExecuteResponse, SandboxBackendProtocol
 from g_ai_coding_agent.config.defaults import DEFAULT_APPROVAL, EXECUTE_TIMEOUT_SECONDS
 from g_ai_coding_agent.runtime import Executor, ExecutorError, requires_approval
 
-__all__ = ["MAX_OUTPUT_CHARS", "SandboxExecBackend", "build_execute_interrupt_on"]
+logger = logging.getLogger(__name__)
 
-#: 单条命令输出上限；超出部分截断并提示落盘，避免撑爆上下文。
+__all__ = [
+    "LOGS_VIRTUAL_DIR",
+    "MAX_OUTPUT_CHARS",
+    "SandboxExecBackend",
+    "build_execute_interrupt_on",
+]
+
+#: 完整命令输出的虚拟目录，映射到状态目录下的 `logs/`；工作区不留临时日志。
+LOGS_VIRTUAL_DIR = "/logs"
+
+#: 单条命令输出上限；超出部分截断并把完整输出落盘，避免撑爆上下文。
 MAX_OUTPUT_CHARS = 100_000
 
 #: deepagents 对单条命令的硬上限（与 `FilesystemMiddleware._max_execute_timeout` 一致）。
@@ -40,12 +54,15 @@ class SandboxExecBackend(FilesystemBackend, SandboxBackendProtocol):
         executor: Executor,
         timeout: int = EXECUTE_TIMEOUT_SECONDS,
         max_output_chars: int = MAX_OUTPUT_CHARS,
+        logs_dir: str | Path | None = None,
         virtual_mode: bool = True,
     ) -> None:
         super().__init__(root_dir=root_dir, virtual_mode=virtual_mode)
         self.executor = executor
         self.timeout = timeout
         self.max_output_chars = max_output_chars
+        # 完整输出的宿主目录（状态目录下），经虚拟路径 `/logs/` 暴露给文件工具。
+        self.logs_dir = Path(logs_dir) if logs_dir is not None else None
         # 由 CLI 的 Ctrl+C 路径置位，执行线程轮询后终止进程树。
         self._cancel = threading.Event()
 
@@ -82,13 +99,35 @@ class SandboxExecBackend(FilesystemBackend, SandboxBackendProtocol):
         output = result.output
         truncated = result.truncated
         if len(output) > self.max_output_chars:
+            hint = self._save_output(output)
             output = output[: self.max_output_chars]
-            output += (
-                f"\n[输出超过 {self.max_output_chars} 字符已截断；"
-                "把输出重定向到工作区内的日志文件，再用 read_file 查看]"
-            )
+            if hint is None:
+                tail = f"输出超过 {self.max_output_chars} 字符已截断，后续内容未能保存"
+            else:
+                tail = (
+                    f"输出超过 {self.max_output_chars} 字符已截断；"
+                    f"完整输出已保存到 {hint}，用 read_file 分段查看"
+                )
+            output += f"\n[{tail}]"
             truncated = True
         return ExecuteResponse(output=output, exit_code=result.exit_code, truncated=truncated)
+
+    def _save_output(self, text: str) -> str | None:
+        """把完整输出写到状态目录的日志里，返回虚拟路径；写入失败返回 `None`。
+
+        落盘失败不能影响命令本身：只在提示里说明未能保存。
+        """
+        if self.logs_dir is None:
+            return None
+        name = f"exec-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid4().hex[:6]}.log"
+        target = self.logs_dir / name
+        try:
+            self.logs_dir.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        except OSError:
+            logger.warning("命令输出落盘失败：%s", target, exc_info=True)
+            return None
+        return f"{LOGS_VIRTUAL_DIR}/{name}"
 
     async def aexecute(self, command: str, *, timeout: int | None = None) -> ExecuteResponse:
         return await asyncio.to_thread(self.execute, command, timeout=timeout)

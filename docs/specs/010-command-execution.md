@@ -52,7 +52,8 @@ class SandboxExecBackend(FilesystemBackend, SandboxBackendProtocol):
 
 - 文件方法全部沿用 `FilesystemBackend`，落到宿主机 `root_dir`。
 - `supports_execution()` 因多继承而为 True → deepagents 不再过滤 `execute`，工具自动出现。
-- 输出超过 `max_output_bytes`（100_000）时截断，末尾提示「用 `read_file` 查看落盘日志」。
+- 输出超过 `max_output_chars`（100_000）时截断，完整输出写到 `<state_dir>/logs/`（虚拟路径 `/logs/`），
+  末尾提示文件名，智能体用 `read_file` 分段查看；工作区里不产生日志文件。
 - `TimeoutExpired` 转成 `exit_code=124`；用户中断转成 `exit_code=130`，输出尾部注明「命令已被用户中断」。
 - 执行中每行输出经 `get_stream_writer()` 推 `{"kind": "exec-output", "delta": line}`；
   未开 `custom` 流时 writer 是 no-op，命令结果不受影响。
@@ -104,15 +105,15 @@ def resolve_executor(settings, paths) -> ResolvedExecutor
 - 可以执行命令（`execute`），工作目录就是工作区根（真实路径：<workdir>），直接用相对路径，
   如 `npm install`、`pytest`。
 - 文件工具里的虚拟路径 `/src/App.vue` 在 shell 里对应 `./src/App.vue`，不要写成 `/src/App.vue`。
-- `/memory/`、`/global-memory/` 在 shell 里不可达，用文件工具读写。
+- `/memory/`、`/global-memory/`、`/logs/` 在 shell 里不可达，用文件工具读写。
 - 执行环境没有终端，不能交互。生成项目一律带非交互参数：
   - Vite：`npm create vite@latest my-app -- --template vue`
   - Next.js：`npx create-next-app@latest my-app --ts --eslint --app --no-src-dir --use-npm`
   - 其余脚手架同理；实在不确定时补 `</dev/null` 兜底。
 - 安装依赖加 `--yes` / `-y`。
 - 命令超时默认 120 秒；`npm install` 这类长任务传 `timeout=600`。
-- 输出太长时在工作区内落日志：`npm install > .gaca-build.log 2>&1`，再用 `read_file` 查看。
-  不要写 `/tmp`（不在工作区内，会被越界检测拦下）。
+- 输出超过 10 万字符会被截断，完整内容由平台存到 `/logs/` 并给出文件名，用 `read_file` 分段查看。
+  不要往工作区里重定向日志，也不要留 `.gaca-*.log` 这类临时文件。不要写 `/tmp`（不在工作区内，会被越界检测拦下）。
 ```
 
 ## 审批
@@ -161,3 +162,5 @@ def resolve_executor(settings, paths) -> ResolvedExecutor
     `│ 0`、`│ 1`、`│ 2`，而不是等命令结束才一次性出现；`--trace` 模式同样实时。
 12. 执行 `python -c "import time; time.sleep(60)"` 后 Ctrl+C：命令立即结束、REPL 回退本轮、
     `/sandbox` 之后仍可用；Windows 上任务管理器无残留子进程。
+13. 用 Vite 建项目：启动目录与工作区里不出现 `.gaca-create.log` / `.gaca-build.log` 之类的临时文件；
+    输出超限时提示里的 `/logs/<文件名>` 能用 `read_file` 读到完整内容，宿主位置在 `<state_dir>/logs/`。

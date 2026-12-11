@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .paths import (
-    WORKSPACE_DIR_NAME,
+    LOGS_DIR_NAME,
     global_memory_dir,
     project_memory_dir,
     project_state_dir,
@@ -29,34 +29,33 @@ class RuntimePaths:
     session_db: Path | None
     project_memory: Path
     global_memory: Path
+    #: 命令完整输出等临时文件；映射为虚拟路径 `/logs/`，不在工作区内。
+    logs_dir: Path
 
 
 def resolve_runtime_paths(
     *, settings: Settings, workspace_arg: Path | None = None
 ) -> RuntimePaths:
-    """按 `--workspace` > `Settings.workspace_dir` > 默认推导的优先级解析路径。
+    """按 `--workspace` > `Settings.workspace_dir` > 启动目录的优先级解析路径。
 
-    缺省工作区是 `<state_dir>/workspace`：启动目录只提供项目根（项目级配置与状态目录的 key），
-    gaca 不往里写文件。`workspace_root` 只解析不创建；目录在智能体首次写入时落地。
+    缺省工作区就是启动目录（`project_root`）：用户说「建个项目」时产物落在用户眼前，
+    而不是藏进 `~/.gaca` 状态目录。`~/.gaca` 只放配置、会话库与记忆，对用户不可见。
+    `workspace_root` 只解析不创建；目录在智能体首次写入时落地。
     """
     project_root = (workspace_arg or Path.cwd()).expanduser().resolve()
 
     state_dir = _from_root(project_root, settings.state_dir) or project_state_dir(
         project_root
     )
-    if workspace_arg is not None:
-        workspace_root = project_root
-    else:
-        # 缺省落在状态目录下，避免智能体的临时脚本、浏览器 profile 污染启动目录；
-        # 显式配置 GAI_WORKSPACE_DIR 时按项目根解析。
-        workspace_root = _from_root(
-            project_root, settings.workspace_dir
-        ) or (state_dir / WORKSPACE_DIR_NAME)
+    # 显式配置 GAI_WORKSPACE_DIR 时按项目根解析，否则就是启动目录本身。
+    workspace_root = _from_root(project_root, settings.workspace_dir) or project_root
     session_db = resolve_session_db(
         settings.session_db, state_dir=state_dir, project_root=project_root
     )
     project_memory = project_memory_dir(project_root)
     global_memory = global_memory_dir()
+    # 状态子目录，跟 `GAI_STATE_DIR` 走；只在真正落盘时创建。
+    logs_dir = state_dir / LOGS_DIR_NAME
 
     # 工作区不预建：用户没说要建项目时不应凭空多出一个空目录，
     # 首次 write 时由 FilesystemBackend 自动创建。
@@ -72,6 +71,7 @@ def resolve_runtime_paths(
         session_db=session_db,
         project_memory=project_memory,
         global_memory=global_memory,
+        logs_dir=logs_dir,
     )
 
 
