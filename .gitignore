@@ -37,3 +37,7 @@ CLAUDE.local.md
 .vscode/*
 !.vscode/launch.json
 .DS_Store
+
+
+# ── codegraph ──
+.codegraph/
