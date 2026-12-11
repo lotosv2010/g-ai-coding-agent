@@ -64,7 +64,8 @@
   "openai_base_url": null,
   "anthropic_api_key": null,
   "deepseek_api_key": null,
-  "deepseek_base_url": "https://api.deepseek.com/v1"
+  "deepseek_base_url": "https://api.deepseek.com/v1",
+  "debug": false
 }
 ```
 
@@ -101,6 +102,7 @@
 | API 地址：`<当前>` | 内置 `anthropic` 为官方地址，提示不可改；`openai` / `deepseek` 留空回落默认 |
 | API Key：`<掩码>` | 回车沿用已保存的值 |
 | 默认模型：`<当前>` | 按当前模型源的预设重新选择或手动输入 |
+| 调试模式：`<开/关>` | 开启后 langgraph 会向 stdout 打印每步原始 updates/values；改后需重启会话 |
 | 完成并保存 | 写回配置，未改动的字段原样保留 |
 | 重新配置全部 | 丢弃当前值，转完整向导 |
 

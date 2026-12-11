@@ -65,6 +65,10 @@ class GacaConfig(BaseModel):
         default=None,
         description="是否启用两层长期记忆；None 表示未设置，回落默认值。",
     )
+    debug: bool | None = Field(
+        default=None,
+        description="调试模式：langgraph 打印每步原始 updates/values；None 表示未设置。",
+    )
 
     executor: str | None = Field(
         default=None, description="命令执行环境：auto / host / wsl / docker / lima / off。"

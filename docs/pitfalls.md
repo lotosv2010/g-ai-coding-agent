@@ -133,3 +133,6 @@ pwsh -File scripts/setup-sandbox.ps1     # 初始化 Lima 沙盒（后续阶段�
   改变项目根后必须 `cache_clear()`，否则仍读到上一个项目的配置。
 - `gaca migrate` 在 Windows 上若 `sessions.db` 被另一个进程/终端占用，`Path.replace` 会抛
   `PermissionError`；此时只提示关闭其他 `gaca` 再试，绝不删除源库。迁移是显式命令，不在启动时自动执行。
+- `debug` 不是日志级别开关：它经 `create_deep_agent(debug=)` 传给 `graph.compile(debug=)`，
+  langgraph 据此把 `print_mode` 设成 `["updates", "values"]` 并直接 `print` 原始状态到 stdout。
+  与 `logging` 无关，调它不会让 logger 变详细（`--trace` 是另一条渲染路径，也不读它）。

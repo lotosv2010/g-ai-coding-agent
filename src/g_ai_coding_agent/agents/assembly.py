@@ -284,6 +284,7 @@ def build_agent(
             memory=memory_sources,
             store=store,
             name="gaca",
+            debug=settings.debug,
         )
     except Exception as exc:
         raise AgentBuildError(f"智能体装配失败：{exc}") from exc

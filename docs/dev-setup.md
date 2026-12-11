@@ -66,6 +66,9 @@ uv tool uninstall g-ai-coding-agent
   `GAI_DEEPSEEK_API_KEY`）。
 - 自定义模型源（`provider` 不在 `openai` / `deepseek` / `anthropic` 内）的凭证只从
   `providers.<name>.api_key` 读，**不会**映射成 `GAI_<NAME>_API_KEY`，环境变量覆盖对它无效。
+- 调试模式（`debug`，默认关闭）可用 `GAI_DEBUG=true` 或配置文件里的 `"debug": true` 打开；
+  它让 langgraph 把每步原始 updates/values 直接打到 stdout，日常保持关闭。项目级只想对当前项目
+  开启时，写 `<项目根>/.gaca/config.json` 即可。
 - Windows 上 `0600` 只影响只读位，权限保护实际只在 POSIX 生效；无论哪端都**不要提交**
   `~/.gaca/config.json` 与项目级 `.gaca/config.json`（均含明文 API Key，已在 `.gitignore`）。
 - 自查：

@@ -129,6 +129,11 @@ class Settings(BaseSettings):
         description="lima 实例内的工作目录；留空用 /home/agent/workspace（GAI_LIMA_WORKDIR）。",
     )
 
+    debug: bool = Field(
+        default=False,
+        description="调试模式：langgraph 逐步打印 updates/values 原始状态，会与 REPL 渲染混在一起（GAI_DEBUG）。",
+    )
+
     @classmethod
     def settings_customise_sources(
         cls,

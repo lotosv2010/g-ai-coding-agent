@@ -61,7 +61,7 @@ BASE_URL_PROVIDERS = {"openai", "deepseek"}
 DEFAULT_BASE_URL = {"deepseek": "https://api.deepseek.com/v1"}
 
 #: 编辑模式菜单项（固定顺序）。
-_EDIT_FIELDS = ("provider", "base_url", "api_key", "model")
+_EDIT_FIELDS = ("provider", "base_url", "api_key", "model", "debug")
 _EDIT_DONE = "done"
 _EDIT_RESET = "reset"
 
@@ -296,6 +296,10 @@ def _edit_menu(cfg: GacaConfig) -> list[Choice]:
         Choice(f"API 地址：{_base_url_label(cfg)}"),
         Choice(f"API Key：{_mask_key(_provider_api_key(cfg, cfg.provider))}"),
         Choice(f"默认模型：{cfg.model or '未设置'}"),
+        Choice(
+            f"调试模式：{'开' if cfg.debug else '关'}",
+            "打印智能体每步原始状态，改后需重启会话",
+        ),
         Choice("完成并保存", "写入配置文件"),
         Choice("重新配置全部", "丢弃当前值，从零开始"),
     ]
@@ -331,6 +335,13 @@ def _edit_model(cfg: GacaConfig) -> GacaConfig:
     return _with_model(cfg, names, model_name)
 
 
+def _edit_debug(cfg: GacaConfig) -> GacaConfig:
+    enabled = Confirm.ask("启用调试模式？", default=bool(cfg.debug))
+    data = cfg.model_dump(exclude_none=True)
+    data["debug"] = enabled
+    return GacaConfig.model_validate(data)
+
+
 def _edit_flow(existing: GacaConfig) -> GacaConfig | None:
     """编辑菜单：每次只改一项，改完回到菜单，直到「完成并保存」。"""
     cfg = existing
@@ -352,8 +363,10 @@ def _edit_flow(existing: GacaConfig) -> GacaConfig | None:
             cfg = _edit_base_url(cfg)
         elif action == "api_key":
             cfg = _edit_api_key(cfg)
-        else:
+        elif action == "model":
             cfg = _edit_model(cfg)
+        else:
+            cfg = _edit_debug(cfg)
 
 
 def _preview(cfg: GacaConfig) -> None:
@@ -372,6 +385,7 @@ def _preview(cfg: GacaConfig) -> None:
     console.print(f"  API Key   {_mask_key(api_key)}")
     console.print(f"  模型列表  {', '.join(cfg.models)}")
     console.print(f"  默认模型  [bold]{cfg.model}[/]")
+    console.print(f"  调试模式  {'开' if cfg.debug else '关'}")
 
 
 def _has_config(cfg: GacaConfig) -> bool:
