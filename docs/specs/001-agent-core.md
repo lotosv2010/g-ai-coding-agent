@@ -51,6 +51,14 @@ async for mode, payload in bundle.agent.astream(
 移出工作区或设 `GAI_EXECUTOR=off`，不做静默降级。`SOUL.md` 的 deny 规则落在
 `/global-memory/` 路由内，不受影响。详见 `007-workspace-filesystem.md` 与 `docs/pitfalls.md`。
 
+## 系统提示词
+
+`_BASE_SYSTEM_PROMPT` 定义在 `agents/assembly.py`，两种模式（有/无 `execute`）都由它 `format()` 派生；
+MCP 段在 `format()` 之后拼接。
+
+- 目录列表用树状结构（`├──` / `└──`）逐行展示，不照抄工具返回的列表 repr，也不压成一行。
+- `ls` 一次只列一层；需要看子目录时再调用一次，不要虚构深层结构。
+
 ## 待补充
 
 - 权限：`FilesystemPermission(mode="deny")` 保护会话库与 `SOUL.md`；`execute` 已接入 HITL 审批
