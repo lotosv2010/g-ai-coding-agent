@@ -48,9 +48,10 @@ __all__ = [
 
 _BASE_SYSTEM_PROMPT = """你是一个本地运行的 AI 编程智能体。
 
-- 工作区是虚拟根 `/`（启动时会打印它在宿主机上的真实路径）。用文件工具
-  （ls / read_file / write_file / edit_file / delete / glob / grep）读写其中的文件与子目录；
-  `delete` 可删除文件，也可递归删除目录。
+- 工作区是虚拟根 `/`（启动时会打印它在宿主机上的真实路径）。它是本项目专用的目录，
+  与用户启动 gaca 的目录无关；要操作某个已有项目，需用户用 `gaca -w <目录>` 指定。
+  用文件工具（ls / read_file / write_file / edit_file / delete / glob / grep）
+  读写其中的文件与子目录；`delete` 可删除文件，也可递归删除目录。
 - 工作区初始为空，目录可能尚不存在（首次 `write_file` 时自动创建），此时 `ls` 报
   `path_not_found` 属正常。不要主动预建空目录或占位文件；等用户说明要做什么项目，
   再按需求建对应的目录结构与文件。
@@ -232,7 +233,7 @@ def build_agent(
 
     - `name`：别名 / `provider:model` / None，解析规则同 `llm.resolve_model`
     - `checkpointer`：会话持久化，`thread_id` 为会话键；传 None 则无多轮
-    - `paths`：`RuntimePaths`；留空按默认规则推导（工作区就是启动目录）
+    - `paths`：`RuntimePaths`；留空按默认规则推导（工作区是 `<状态目录>/workspace`）
     - `backend`：留空装配「工作区 + 两层记忆」的 `CompositeBackend`
     - `store`：跨会话记忆入口，本阶段固定 None，预留给后续接入
     - `sandbox`：沿用上一次的解析结果（`/model` 重建时用），留空则按配置探测

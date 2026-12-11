@@ -12,7 +12,7 @@
 | 决策点 | 选择 | 原因 |
 | --- | --- | --- |
 | 后端 | `CompositeBackend(default=FilesystemBackend(<工作区>, virtual_mode=True), routes={...})` | 虚拟根 `/` 是工作区；`/memory/`、`/global-memory/` 按前缀路由到宿主状态目录 |
-| 工作区根 | `RuntimePaths.workspace_root` | 默认是启动目录本身；`GAI_WORKSPACE_DIR` 可指定子目录；`gaca -w DIR` 时就是 `DIR` 本身 |
+| 工作区根 | `RuntimePaths.workspace_root` | 默认是 `<状态目录>/workspace`（启动目录零残留）；`GAI_WORKSPACE_DIR` 可换成别处；`gaca -w DIR` 时就是 `DIR` 本身 |
 | 装配位置 | `build_agent()` 在 `backend=None` 时装配 | CLI 无需改动；显式传 `backend` 仍可覆盖（此时不装记忆） |
 | 系统状态位置 | `~/.gaca/projects/<key>/`（会话库 + 项目记忆） | 不在智能体可写区，清理工作区不影响历史与记忆 |
 | 会话库保护 | `_protect_session_db()` 兜底 | 默认会话库不在工作区内，返回空表；仅当 `GAI_SESSION_DB` 显式指回工作区才生成 deny。启用命令执行时该情况直接启动失败（权限路径无法与执行后端共存），见 `010-command-execution.md` |

@@ -11,7 +11,7 @@
 | --- | --- |
 | `gaca` | 未配置时先走向导；已配置时开新会话进入 REPL（接回历史用 `/resume`） |
 | `gaca --model <别名或 provider:model>` | 以指定模型进入 REPL |
-| `gaca --workspace <目录>` / `-w` | 把该目录作为项目根与工作区（不再追加 `workspace/`）；缺省工作区就是启动目录 |
+| `gaca --workspace <目录>` / `-w` | 把该目录作为项目根与工作区（不再追加 `workspace/`）；缺省工作区是 `<状态目录>/workspace`，启动目录不写入 |
 | `gaca --trace` | 开启 LangChain 调用追踪（`langchain_core` 回调打点）进入 REPL |
 | `gaca init` | 编辑用户级配置：已配置时进入编辑菜单，未配置时走完整向导 |
 | `gaca init --reset` | 忽略已有配置，从零走完整向导并覆盖 |
@@ -43,7 +43,7 @@
 
 | 字段 | 环境变量 | 语义 |
 | --- | --- | --- |
-| `workspace_dir` | `GAI_WORKSPACE_DIR` | 工作区根；缺省为项目根（启动目录），配置后按项目根解析（可指向子目录）；`-w` 优先 |
+| `workspace_dir` | `GAI_WORKSPACE_DIR` | 工作区根；缺省为 `<状态目录>/workspace`（启动目录不写入），配置后按项目根解析（可指向子目录）；`-w` 优先 |
 | `state_dir` | `GAI_STATE_DIR` | 项目状态目录（会话库、项目记忆）；缺省 `~/.gaca/projects/<项目 key>/` |
 | `session_db` | `GAI_SESSION_DB` | 会话库；缺省 `<state_dir>/sessions.db`，相对路径按项目根，`:memory:` 走内存库 |
 

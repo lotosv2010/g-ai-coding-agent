@@ -11,11 +11,13 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from langchain_core.tools import BaseTool
 
 from g_ai_coding_agent.config import Settings
+from g_ai_coding_agent.config.paths import MCP_DIR_NAME
 
 __all__ = ["MCP_NAME_RE", "McpToolHandle", "check_mcp_server", "load_mcp_tools"]
 
@@ -152,11 +154,35 @@ def check_mcp_server(name: str, server: dict[str, Any]) -> str | None:
     return None
 
 
-async def load_mcp_tools(settings: Settings) -> McpToolHandle:
-    """按配置拉起 MCP 服务并返回工具；未启用或失败时返回空句柄。"""
+def _with_default_cwd(servers: dict[str, Any], state_dir: Path | None) -> dict[str, Any]:
+    """给未配置 `cwd` 的 stdio 服务落一个专用工作目录。
+
+    子进程否则继承 gaca 的启动目录，浏览器 profile、截图、下载文件会留在用户目录里；
+    显式配置的 `cwd` 优先，远程服务不受影响。
+    """
+    if state_dir is None:
+        return servers
+    prepared: dict[str, Any] = {}
+    for name, raw in servers.items():
+        cfg: Any = dict(raw) if isinstance(raw, dict) else raw
+        if isinstance(cfg, dict) and cfg.get("command") and not cfg.get("cwd"):
+            workdir = state_dir / MCP_DIR_NAME / name
+            workdir.mkdir(parents=True, exist_ok=True)
+            cfg["cwd"] = str(workdir)
+        prepared[name] = cfg
+    return prepared
+
+
+async def load_mcp_tools(
+    settings: Settings, *, state_dir: Path | None = None
+) -> McpToolHandle:
+    """按配置拉起 MCP 服务并返回工具；未启用或失败时返回空句柄。
+
+    `state_dir` 给 stdio 服务提供缺省工作目录，避免子进程把产物写进启动目录。
+    """
     if not settings.mcp_enabled:
         return McpToolHandle()
-    servers = settings.mcp_servers or {}
+    servers = _with_default_cwd(settings.mcp_servers or {}, state_dir)
     if not servers:
         return McpToolHandle(error="MCP 已启用，但还没有配置任何服务（运行 `gaca mcp add` 添加）。")
     collector = _ConnectFailureCollector()

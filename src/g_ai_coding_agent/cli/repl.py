@@ -96,7 +96,7 @@ async def run_repl(
             hint_init = False
             try:
                 # 首次启用要拉起 MCP 进程（如 npx 下载浏览器），放在 spinner 期间；失败只降级成「无工具」。
-                mcp = await load_mcp_tools(settings)
+                mcp = await load_mcp_tools(settings, state_dir=paths.state_dir)
                 bundle = build_agent(
                     model_name,
                     checkpointer=ckpt.saver,

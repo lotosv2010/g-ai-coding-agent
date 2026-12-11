@@ -10,7 +10,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from .paths import global_memory_dir, project_memory_dir, project_state_dir
+from .paths import (
+    WORKSPACE_DIR_NAME,
+    global_memory_dir,
+    project_memory_dir,
+    project_state_dir,
+)
 from .settings import Settings
 
 
@@ -31,19 +36,22 @@ def resolve_runtime_paths(
 ) -> RuntimePaths:
     """按 `--workspace` > `Settings.workspace_dir` > 默认推导的优先级解析路径。
 
-    `workspace_root` 只解析不创建；目录在智能体首次写入时落地。
+    缺省工作区是 `<state_dir>/workspace`：启动目录只提供项目根（项目级配置与状态目录的 key），
+    gaca 不往里写文件。`workspace_root` 只解析不创建；目录在智能体首次写入时落地。
     """
     project_root = (workspace_arg or Path.cwd()).expanduser().resolve()
-
-    if workspace_arg is not None:
-        workspace_root = project_root
-    else:
-        # 缺省就是启动目录本身；只有显式配置 GAI_WORKSPACE_DIR 才落到子目录。
-        workspace_root = _from_root(project_root, settings.workspace_dir) or project_root
 
     state_dir = _from_root(project_root, settings.state_dir) or project_state_dir(
         project_root
     )
+    if workspace_arg is not None:
+        workspace_root = project_root
+    else:
+        # 缺省落在状态目录下，避免智能体的临时脚本、浏览器 profile 污染启动目录；
+        # 显式配置 GAI_WORKSPACE_DIR 时按项目根解析。
+        workspace_root = _from_root(
+            project_root, settings.workspace_dir
+        ) or (state_dir / WORKSPACE_DIR_NAME)
     session_db = resolve_session_db(
         settings.session_db, state_dir=state_dir, project_root=project_root
     )

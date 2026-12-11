@@ -48,6 +48,7 @@
 | 转 LangChain 工具 | `langchain.mcp.MCPAdapter` | 不是 `langchain-mcp-adapters`（`docs/pitfalls.md:86`） |
 | 失败处理 | 任何异常软着陆成 `McpToolHandle(error=...)` | 命令缺失、下载失败、服务崩溃都只降级成「无工具 + 提示」，会话照常 |
 | 生命周期 | 预取一次、`/model` 复用、退出关闭 | 每次重建都拉新进程太慢；Windows 不关会残留孤儿进程 |
+| stdio 服务 cwd | 未配置 `cwd` 时缺省为 `<state_dir>/mcp/<服务名>/`，目录自动创建 | 子进程否则继承启动目录，浏览器 profile、`.playwright-mcp` 之类会污染用户目录；显式配置的 `cwd` 优先 |
 | 审批 | 不把 MCP 工具加进 `interrupt_on` | 第三方工具不落工作区，风险面小于 `execute`；主开关默认关即是边界 |
 | 服务端索输入 | `mcp_elicitation` 自动拒绝 | `pending_approvals()` 对它返回空，不兜底会静默挂起 |
 | Esc 语义 | 向导里回到上一级，不取消整场 init | 用户只是想退出子菜单，不该丢掉已填的模型配置 |

@@ -63,7 +63,7 @@ class GacaConfig(BaseModel):
 
     session_db: Path | None = Field(default=None, description="会话库路径；缺省落在项目状态目录。")
     workspace_dir: Path | None = Field(
-        default=None, description="智能体工作区根目录；缺省为项目根（即启动目录）。"
+        default=None, description="智能体工作区根目录；缺省为 `<状态目录>/workspace`。"
     )
     state_dir: Path | None = Field(
         default=None, description="项目状态目录；缺省为 `~/.gaca/projects/<项目 key>/`。"

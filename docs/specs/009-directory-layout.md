@@ -20,15 +20,16 @@
 └── projects/
     └── D--github-g-ai-coding-agent/     # 由项目根绝对路径派生
         ├── sessions.db                  # checkpointer + gaca_sessions
-        └── memory/                      # 项目记忆
-            ├── AGENTS.md
-            ├── TOOLS.md
-            ├── MEMORY.md
-            └── notes/YYYY-MM-DD.md
+        ├── memory/                      # 项目记忆
+        │   ├── AGENTS.md
+        │   ├── TOOLS.md
+        │   ├── MEMORY.md
+        │   └── notes/YYYY-MM-DD.md
+        ├── workspace/                   # 缺省工作区（智能体可写）
+        └── mcp/<服务名>/                # stdio MCP 子进程的缺省 cwd（浏览器 profile 等）
 
-<项目根>/                                  # 缺省工作区就是启动目录本身（智能体可写）
-├── .gaca/config.json                    # 项目级配置覆盖（可选、不入库）
-└── <!-- 用户产物直接落在项目根；不再追加 workspace/ 子目录 -->
+<项目根>/                                  # 启动目录：gaca 不在这里写任何文件
+└── .gaca/config.json                    # 项目级配置覆盖（可选、不入库）
 ```
 
 ## 解析规则
@@ -36,7 +37,7 @@
 | 概念 | 默认（无 `-w`） | `gaca -w DIR` |
 | --- | --- | --- |
 | `project_root` | `Path.cwd()` | `DIR.expanduser().resolve()` |
-| `workspace_root` | `project_root` 本身 | `project_root` 本身 |
+| `workspace_root` | `<state_dir>/workspace` | `project_root` 本身 |
 | `state_dir` | `~/.gaca/projects/<key(project_root)>` | 同左 |
 | `session_db` | `<state_dir>/sessions.db` | 同左 |
 | `project_memory` | `<state_dir>/memory/` | 同左 |
@@ -62,9 +63,11 @@
 
 ### 为什么状态放在 `~/.gaca`
 
+- 缺省工作区也在状态目录下，**启动目录（`project_root`）不被写入任何文件**：模型的临时脚本、
+  日志、依赖安装、浏览器 profile 都落在 `~/.gaca/projects/<key>/`，用户目录保持干净。
 - 清理 `workspace/`（或任何被 `-w` 指向的用户目录）不会删掉会话历史与记忆。
 - 会话库不再位于智能体可写区，`FilesystemPermission` 的 protect 逻辑从「常规」降级为「兜底」。
-- 工作区可以指到已有项目，智能体写文件即写进该项目，无需再复制。
+- 工作区可以指到已有项目（`gaca -w DIR`），智能体写文件即写进该项目，无需再复制。
 
 ## 两层记忆
 
@@ -131,7 +134,9 @@ def resolve_runtime_paths(*, settings: Settings, workspace_arg: Path | None) -> 
 
 ## `--workspace`
 
+- 缺省（不带 `-w`）：工作区是 `<state_dir>/workspace`，启动目录只被读取（项目级配置），不被写入。
 - `gaca -w DIR`：`project_root = DIR`，工作区就是 `DIR` 本身（不再追加 `workspace/`）。
+  要直接改当前项目，用 `gaca -w .`。
 - 项目级配置随之读取 `DIR/.gaca/config.json`。
 - 状态目录随 `project_root` 派生，同名不同路径的项目互不干扰。
 
@@ -152,8 +157,9 @@ def resolve_runtime_paths(*, settings: Settings, workspace_arg: Path | None) -> 
 
 ## 验收
 
-1. 仓库根 `gaca`：banner 显示工作区（即启动目录）与状态目录 `~/.gaca/projects/<key>/`；
-   智能体新建的文件直接落在启动目录或其子目录，不再多一层 `workspace/`；
+1. 仓库根 `gaca`：banner 显示工作区 `<状态目录>/workspace` 与状态目录
+   `~/.gaca/projects/<key>/`；启动目录（仓库根）不新增任何文件，
+   智能体新建的文件落在 `<状态目录>/workspace/` 下；
    `sessions.db`、项目 `memory/` 落在状态目录，`~/.gaca/memory/{SOUL,USER}.md` 生成。
 2. `/memory` 分「全局 / 项目」两组；`/new`、重启后 `/resume` 仍能续接。
 3. 说「记住：…」写入项目 `notes/YYYY-MM-DD.md`；`edit_file /global-memory/USER.md` 成功，
