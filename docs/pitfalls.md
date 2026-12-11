@@ -121,7 +121,14 @@ pwsh -File scripts/setup-sandbox.ps1     # 初始化 Lima 沙盒（后续阶段�
   `console.print(Markdown(...))` 在旧控制台直接抛 `UnicodeEncodeError`。`cli/render.py` 的
   `print_markdown` 先探测编码，不支持时把渲染出的 Segment 里的项目符号降级成 `-`。
 - 模型回答不能逐 token 直接打印（只会得到 `**粗体**`、表格源码），用 `render.MarkdownStream`
-  按行缓冲、在代码围栏外的空行处切块渲染；代价是长段落要等到块结束才出现。
+  按行缓冲：普通段落行凑齐换行就渲染，代码围栏、表格、列表与引用成组渲染（表格逐行渲染会
+  退化成一条条带竖线的段落）。
+- 思考内容走 `render.ReasoningStream` 按增量直接写灰色文本，不经 Markdown：思考常包含没写完的
+  `**`、编号，逐块渲染只会闪烁。旧控制台按 GBK 输出，先过 `render.encodable_text`，
+  否则模型吐 emoji 会抛 `UnicodeEncodeError` 打断整轮。
+- 内置 `anthropic` 与自定义 anthropic 协议源默认不思考：要显示思考过程需设
+  `GAI_THINKING_BUDGET_TOKENS`（最低按 1024 处理）；OpenAI 兼容的推理模型自己就会吐
+  `reasoning_content`，无需配置。
 - 向导的 API Key 走 `getpass`：管道或重定向输入时在 Windows 会阻塞，需在真实终端运行。
 
 ## 配置

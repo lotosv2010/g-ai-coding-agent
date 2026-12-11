@@ -108,10 +108,131 @@ def print_markdown(text: str) -> None:
 
 def _can_encode(char: str) -> bool:
     try:
-        char.encode(console.encoding)
+        char.encode(console.encoding or "utf-8")
         return True
     except (LookupError, UnicodeEncodeError):
         return False
+
+
+def encodable_text(text: str) -> str:
+    """把当前控制台编码不了的字符替换成 `?`。
+
+    旧版 Windows 控制台按 GBK 输出，模型偶尔会吐 emoji 或罕见符号；
+    Rich 直接写会抛 `UnicodeEncodeError` 打断整轮。整串先试一次，
+    失败才逐字符替换。
+    """
+    encoding = console.encoding or "utf-8"
+    try:
+        text.encode(encoding)
+        return text
+    except (LookupError, UnicodeEncodeError):
+        pass
+    out: list[str] = []
+    for char in text:
+        try:
+            char.encode(encoding)
+        except (LookupError, UnicodeEncodeError):
+            out.append("?")
+        else:
+            out.append(char)
+    return "".join(out)
+
+
+def chunk_text(chunk: object) -> str:
+    """模型增量里的正文：兼容 `str` 与内容块列表两种 `content` 形态。"""
+    content = getattr(chunk, "content", "")
+    if isinstance(content, str):
+        return content
+    parts: list[str] = []
+    for block in content or []:
+        if isinstance(block, str):
+            parts.append(block)
+        elif isinstance(block, dict) and block.get("type") in {"text", "text_delta"}:
+            parts.append(str(block.get("text", "")))
+    return "".join(parts)
+
+
+#: 思考块类型：Anthropic 协议用 thinking(_delta)，LangChain 归一化后用 reasoning。
+_THINKING_KINDS = {
+    "thinking": "thinking",
+    "thinking_delta": "thinking",
+    "reasoning": "reasoning",
+    "reasoning_delta": "reasoning",
+}
+
+
+def chunk_reasoning(chunk: object) -> str:
+    """模型增量里的思考内容。
+
+    OpenAI 兼容（DeepSeek-R1 等）把思考增量放在
+    `additional_kwargs["reasoning_content"]`；Anthropic 协议是 `content` 里的
+    `thinking` / `thinking_delta` 块。优先取内容块，避免适配层同时给出两者时重复。
+    """
+    content = getattr(chunk, "content", "")
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            kind = _THINKING_KINDS.get(str(block.get("type")))
+            if kind == "thinking":
+                parts.append(str(block.get("thinking") or ""))
+            elif kind == "reasoning":
+                parts.append(str(block.get("reasoning") or block.get("text") or ""))
+        if parts:
+            return "".join(parts)
+
+    additional = getattr(chunk, "additional_kwargs", None)
+    if isinstance(additional, dict):
+        for key in ("reasoning_content", "reasoning"):
+            value = additional.get(key)
+            if isinstance(value, str) and value:
+                return value
+    return ""
+
+
+#: 思考段标题；只含 ASCII 与常用汉字，GBK 可编码。
+_THINK_HEADER = "思考"
+
+
+class ReasoningStream:
+    """把思考增量即时写成灰色文本，与正式回答区分。
+
+    思考内容不走 Markdown：它常包含没写完的 `**`、编号和表格片段，
+    逐块渲染只会闪烁；这里按增量直接写，只做编码兜底。
+    """
+
+    def __init__(
+        self,
+        *,
+        header: str = _THINK_HEADER,
+        on_activity: Callable[[], None] | None = None,
+    ) -> None:
+        self._header = header
+        self._on_activity = on_activity
+        self._active = False
+        self._line_open = False
+
+    def feed(self, text: str) -> None:
+        if not text:
+            return
+        if not self._active:
+            self._active = True
+            if self._on_activity is not None:
+                self._on_activity()
+            console.print(Text(f"  {self._header}", style="dim italic"))
+        text = encodable_text(text)
+        console.print(text, style="dim", end="", highlight=False)
+        self._line_open = not text.endswith("\n")
+
+    def finish(self) -> None:
+        """思考段结束；正文接管前补一个换行，避免挤在同一行。"""
+        if not self._active:
+            return
+        if self._line_open:
+            console.print()
+        self._active = False
+        self._line_open = False
 
 
 def _downgrade(segments: Iterable[Segment]) -> Iterator[Segment]:
@@ -123,17 +244,22 @@ def _downgrade(segments: Iterable[Segment]) -> Iterator[Segment]:
 
 
 class MarkdownStream:
-    """增量文本按块渲染：兼顾流式输出与 Markdown 样式。
+    """增量文本按行渲染：兼顾流式延迟与 Markdown 样式。
 
-    逐 token 直接打印只能看到 `**粗体**`、列表和表格的源码。这里按行消费，
-    遇到代码围栏外的空行就切块，块完整后交给 `print_markdown`；剩余部分
-    留到下一块或收尾时再渲染。
+    逐 token 直接打印只能看到 `**粗体**`、列表和表格的源码；这里按行消费：
+
+    - 普通段落行凑齐一个换行就单独渲染，长回答不必等到整段写完；
+    - 代码围栏整块等闭合后再渲染，避免半截代码被当成正文；
+    - 表格、列表、引用与缩进代码成组渲染，单行拆开会让 rich 丢掉结构
+      （表格会退化成一条条带竖线的段落）；
+    - 列表/表格下面紧跟的说明行（没有空行分隔）跟随当前组，保持同一块。
     """
 
     def __init__(self, emit: Callable[[str], None] = print_markdown) -> None:
         self._emit = emit
         self._buffer = ""
         self._block: list[str] = []
+        self._group: str | None = None
         self._fence: str | None = None
 
     def feed(self, text: str) -> None:
@@ -144,7 +270,7 @@ class MarkdownStream:
             self._on_line(line)
 
     def flush(self) -> None:
-        """收尾：剩余文本（可能还没等到空行）作为最后一块渲染。"""
+        """收尾：剩余文本（可能还没等到换行）作为最后一块渲染。"""
         if self._buffer:
             self._block.append(self._buffer)
             self._buffer = ""
@@ -152,18 +278,65 @@ class MarkdownStream:
         self._fence = None
 
     def _on_line(self, line: str) -> None:
+        in_fence = self._fence is not None
         self._fence = _advance_fence(self._fence, line)
-        # 围栏内的空行是代码的一部分，不能当块边界。
-        if self._fence is None and not line.strip():
-            self._emit_block()
-        else:
+
+        if in_fence:
+            # 围栏内的空行是代码的一部分，不能当块边界。
             self._block.append(line)
+            if self._fence is None:
+                self._emit_block()
+            return
+        if self._fence is not None:
+            # 围栏开始行：先收尾前面的段落，再整块攒代码。
+            self._emit_block()
+            self._block.append(line)
+            return
+        if not line.strip():
+            self._emit_block()
+            return
+
+        kind = _line_group(line)
+        if kind is None:
+            # 没有空行分隔的续行（列表项的缩进段落、表格下的说明）跟随当前组。
+            if self._group is not None:
+                self._block.append(line)
+                return
+            # 普通段落行：立刻单独渲染，缩短长回答的首字延迟。
+            self._emit_block()
+            self._emit(line)
+            return
+
+        if self._group is not None and kind != self._group:
+            self._emit_block()
+        self._group = kind
+        self._block.append(line)
 
     def _emit_block(self) -> None:
         block = "\n".join(self._block).strip()
         self._block.clear()
+        self._group = None
         if block:
             self._emit(block)
+
+
+#: 需要成组渲染的行：表格、列表、引用、缩进代码。
+_TABLE_RE = re.compile(r"^\s*\|")
+_LIST_RE = re.compile(r"^\s*(?:[-*+]|\d{1,9}[.)])\s+")
+_QUOTE_RE = re.compile(r"^\s*>\s?")
+_INDENT_RE = re.compile(r"^(?: {4}|\t)")
+
+
+def _line_group(line: str) -> str | None:
+    if _TABLE_RE.match(line):
+        return "table"
+    if _LIST_RE.match(line):
+        return "list"
+    if _QUOTE_RE.match(line):
+        return "quote"
+    if _INDENT_RE.match(line):
+        return "code"
+    return None
 
 
 def _advance_fence(fence: str | None, line: str) -> str | None:

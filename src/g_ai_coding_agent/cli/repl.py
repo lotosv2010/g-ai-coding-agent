@@ -31,7 +31,10 @@ from .commands import COMMANDS, HELP_TEXT, CommandSpec, parse_command
 from .prompt import read_line
 from .render import (
     MarkdownStream,
+    ReasoningStream,
     Spinner,
+    chunk_reasoning,
+    chunk_text,
     console,
     format_local_time,
     print_banner,
@@ -121,37 +124,48 @@ async def run_repl(
 
 
 class _Printer:
-    """按 Markdown 块渲染模型回答，兼顾流式与样式。
+    """流式渲染模型输出：思考内容灰色即时写，正式回答按 Markdown 渲染。
 
-    逐 token 直接打印只能看到 `**粗体**`、列表和表格的源码；这里攒到块
-    边界（空行，代码围栏内除外）再交给 rich 渲染。
+    思考增量直接逐字输出（见 `ReasoningStream`）；正文按行渲染，普通段落凑齐
+    换行就出，代码围栏与列表、表格成组，兼顾首字延迟与 Markdown 样式。
     """
 
     def __init__(self, spinner: Spinner | None = None) -> None:
         self._run_id: str | None = None
         self._stream = MarkdownStream(emit=self._emit)
+        self._thinking = ReasoningStream(on_activity=self._stop_spinner)
         self._spinner = spinner
 
     def feed(self, chunk: Any, meta: dict[str, Any]) -> None:
         if not _is_main_model_chunk(chunk, meta):
             return
-        text = _chunk_text(chunk)
-        if not text:
+        text = chunk_text(chunk)
+        reasoning = chunk_reasoning(chunk)
+        if not text and not reasoning:
             return
         # 同一轮里「说一句 → 调工具 → 再说」是不同 id，段间先收尾。
         if self._run_id is not None and chunk.id != self._run_id:
             self.flush()
         self._run_id = chunk.id
-        self._stream.feed(text)
+        if reasoning:
+            self._thinking.feed(reasoning)
+        if text:
+            # 正文开始即结束思考段，两类文本不交错。
+            self._thinking.finish()
+            self._stream.feed(text)
 
     def flush(self) -> None:
         """把缓冲的剩余文本打出来（段结束、工具行之前、本轮结束）。"""
+        self._thinking.finish()
         self._stream.flush()
 
-    def _emit(self, text: str) -> None:
-        # 第一块文本要出现时先停掉等待指示，避免和输出抢同一行。
+    def _stop_spinner(self) -> None:
+        # 第一段输出要出现时先停掉等待指示，避免和输出抢同一行。
         if self._spinner is not None:
             self._spinner.stop()
+
+    def _emit(self, text: str) -> None:
+        self._stop_spinner()
         print_markdown(text)
 
 
@@ -533,20 +547,6 @@ def _is_main_model_chunk(chunk: Any, meta: dict[str, Any]) -> bool:
         return False
     ns = str(meta.get("langgraph_checkpoint_ns") or "")
     return "|" not in ns
-
-
-def _chunk_text(chunk: Any) -> str:
-    """兼容 `str` 与内容块列表两种 `content` 形态。"""
-    content = getattr(chunk, "content", "")
-    if isinstance(content, str):
-        return content
-    parts: list[str] = []
-    for block in content or []:
-        if isinstance(block, str):
-            parts.append(block)
-        elif isinstance(block, dict) and block.get("type") in {"text", "text_delta"}:
-            parts.append(str(block.get("text", "")))
-    return "".join(parts)
 
 
 def _busy_text(payload: Any) -> str:

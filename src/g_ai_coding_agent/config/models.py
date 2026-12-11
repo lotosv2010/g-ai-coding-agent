@@ -54,6 +54,11 @@ class GacaConfig(BaseModel):
     deepseek_api_key: str | None = None
     deepseek_base_url: str | None = "https://api.deepseek.com/v1"
 
+    thinking_budget_tokens: int | None = Field(
+        default=None,
+        description="Anthropic 协议模型的扩展思考预算；None 表示不请求思考。",
+    )
+
     session_db: Path | None = Field(default=None, description="会话库路径；缺省落在项目状态目录。")
     workspace_dir: Path | None = Field(
         default=None, description="智能体工作区根目录；缺省为项目根（即启动目录）。"

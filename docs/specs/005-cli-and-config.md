@@ -65,9 +65,14 @@
   "anthropic_api_key": null,
   "deepseek_api_key": null,
   "deepseek_base_url": "https://api.deepseek.com/v1",
+  "thinking_budget_tokens": null,
   "debug": false
 }
 ```
+
+- `thinking_budget_tokens`：Anthropic 协议模型的扩展思考预算（token），留空不请求思考；
+  低于 1024 按 1024 处理，`max_tokens` 会自动抬高到预算之上。OpenAI 兼容的推理模型
+  不读这一项，思考增量由供应商自行返回。
 
 - `providers`：自定义模型源表（名称 → `protocol` / `base_url` / `api_key`），内置模型源不写入。
 - 写入省略 `null` 字段；采用「临时文件 + `os.replace`」原子替换。
@@ -119,6 +124,9 @@
 
 - 输入文本 → 经 `agents.build_agent()` 装配的图 `astream`，用 `stream_mode=["messages", "tools"]`
   同时渲染模型流式输出与工具调用提示；历史由 LangGraph checkpointer 持久化，退出后可续接。
+- 流式渲染：思考增量（Anthropic 的 `thinking` 块 / OpenAI 兼容的 `reasoning_content`）
+  以灰色即时输出；正式回答按行渲染，普通段落凑齐换行即出，代码围栏、表格与列表成组
+  渲染，兼顾首字延迟与 Markdown 样式（见 `cli/render.py`）。
 - 启动时打印欢迎面板：当前模型、会话 id、**工作区真实路径**与**状态目录**，
   避免「从哪个目录启动、状态落在哪里」的歧义。
 - 启动一律开新会话：先从 `available_models()` 解析模型，不经历史会话；接回历史用 `/resume`

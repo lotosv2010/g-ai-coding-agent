@@ -12,7 +12,7 @@ from typing import Any
 
 from rich.text import Text
 
-from .render import console, print_markdown
+from .render import ReasoningStream, chunk_reasoning, chunk_text, console, print_markdown
 
 #: 前缀加粗但仍为灰色；正文统一 dim，和白色的最终回答区分开。
 _ROLE_STYLE = "bold dim"
@@ -22,6 +22,7 @@ PREFIX_AGENT = "AGENT"
 PREFIX_CALL = "AGENT【调用工具】"
 PREFIX_RESULT = "AGENT【工具结果】"
 PREFIX_ERROR = "AGENT【工具错误】"
+PREFIX_THINK = "AGENT【思考】"
 PREFIX_USER = "用户"
 
 #: 各工具最值得展示的入参；按优先级最多取两个，长文本入参（如 edit_file 的正文）不展开。
@@ -70,6 +71,8 @@ class TraceRenderer:
         # 模型文本先缓冲：确认后面还有工具调用才按中间输出打灰色，
         # 本轮最后一条模型消息才作为最终回答用默认色输出。
         self._pending: list[str] = []
+        # 思考内容不回放给模型，也不参与「最终回答」的判定，流到即打。
+        self._thinking = ReasoningStream(header=PREFIX_THINK)
 
     def on_model_chunk(self, chunk: Any, meta: dict[str, Any]) -> None:
         """模型节点收到 token：步骤切换时先收尾上一段，再打步骤标题。"""
@@ -78,10 +81,15 @@ class TraceRenderer:
             self._step = step
             self._steps += 1
             # 能进入下一步说明上一条模型消息已经引出工具调用，是中间输出。
+            self._thinking.finish()
             self._flush(intermediate=True)
             print_log(PREFIX_AGENT, f"步骤 {self._steps} · 模型推理")
-        text = _chunk_text(chunk)
+        reasoning = chunk_reasoning(chunk)
+        if reasoning:
+            self._thinking.feed(reasoning)
+        text = chunk_text(chunk)
         if text:
+            self._thinking.finish()
             self._pending.append(text)
         self._absorb_usage(chunk)
 
@@ -93,6 +101,7 @@ class TraceRenderer:
         event = payload.get("event")
         if event == "tool-started":
             # 工具开始执行，前一模型消息的文本即中间推理。
+            self._thinking.finish()
             self._flush(intermediate=True)
             self._call_started[call_id] = time.perf_counter()
             self._call_count += 1
@@ -105,6 +114,7 @@ class TraceRenderer:
 
     def finish(self) -> None:
         """本轮收尾：最后一段模型文本作为最终回答，然后一行灰色统计。"""
+        self._thinking.finish()
         self._flush(intermediate=False)
         parts = [f"{self._steps} 步"]
         if self._call_count:
@@ -171,20 +181,6 @@ def format_tool_args(name: str, payload: Any) -> str:
             continue
         picked.append(f"{key}={_short_value(value)}")
     return "  ".join(picked)
-
-
-def _chunk_text(chunk: Any) -> str:
-    """兼容 `str` 与内容块列表两种 `content` 形态。"""
-    content = getattr(chunk, "content", "")
-    if isinstance(content, str):
-        return content
-    parts: list[str] = []
-    for block in content or []:
-        if isinstance(block, str):
-            parts.append(block)
-        elif isinstance(block, dict) and block.get("type") in {"text", "text_delta"}:
-            parts.append(str(block.get("text", "")))
-    return "".join(parts)
 
 
 def _short_value(value: Any) -> str:

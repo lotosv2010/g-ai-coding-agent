@@ -72,6 +72,14 @@ class Settings(BaseSettings):
     # OpenAI 兼容协议的官方端点；留空则用 SDK 默认
     deepseek_base_url: str | None = "https://api.deepseek.com/v1"
 
+    thinking_budget_tokens: int | None = Field(
+        default=None,
+        description=(
+            "Anthropic 协议模型的扩展思考预算（token），留空不请求思考；"
+            "低于 1024 按 1024 处理（GAI_THINKING_BUDGET_TOKENS）。"
+        ),
+    )
+
     session_db: Path | None = Field(
         default=None,
         description=(

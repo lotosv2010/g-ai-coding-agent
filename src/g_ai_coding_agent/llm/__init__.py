@@ -39,6 +39,22 @@ def _require_secret(value: SecretStr | None, env_name: str) -> SecretStr:
     return value
 
 
+def _apply_thinking(settings: Settings, kwargs: dict[str, Any]) -> None:
+    """给 Anthropic 协议模型开启扩展思考。
+
+    ChatAnthropic 只在显式传 `thinking` 时才请求思考块，不传则模型完全不思考，
+    CLI 也就没有内容可显示。API 要求 `budget_tokens >= 1024` 且
+    `max_tokens > budget_tokens`，这里一并兜住。
+    """
+    budget = settings.thinking_budget_tokens
+    if not budget or budget <= 0:
+        return
+    budget = max(1024, budget)
+    kwargs.setdefault("thinking", {"type": "enabled", "budget_tokens": budget})
+    current = int(kwargs.get("max_tokens") or DEFAULT_ANTHROPIC_MAX_TOKENS)
+    kwargs["max_tokens"] = max(current, budget + 1024)
+
+
 def _build_openai(settings: Settings, model: str, **kwargs: Any) -> BaseChatModel:
     # 供应商 SDK 延迟到真正装配时导入：只加载配置里用到的那一个，
     # 导入 anthropic / openai 各要数秒，启动时全部加载会明显拖慢 CLI。
@@ -76,6 +92,7 @@ def _build_anthropic(settings: Settings, model: str, **kwargs: Any) -> BaseChatM
     # 不传的话可能被宿主环境的地址带偏。
     kwargs.setdefault("base_url", "https://api.anthropic.com")
     kwargs.setdefault("max_tokens", DEFAULT_ANTHROPIC_MAX_TOKENS)
+    _apply_thinking(settings, kwargs)
     # ChatAnthropic 的 __init__ 签名是 (*args, **kwargs)，mypy 认不出 `model`，
     # 这里显式标注：字段别名 model 即构造参数。
     return ChatAnthropic(
@@ -110,6 +127,7 @@ def _build_custom(settings: Settings, provider: str, model: str, **kwargs: Any) 
 
         kwargs.setdefault("base_url", custom.base_url or "https://api.anthropic.com")
         kwargs.setdefault("max_tokens", DEFAULT_ANTHROPIC_MAX_TOKENS)
+        _apply_thinking(settings, kwargs)
         return ChatAnthropic(model=model, api_key=secret, **kwargs)  # type: ignore[call-arg]
     if not custom.base_url:
         raise ProviderConfigError(
