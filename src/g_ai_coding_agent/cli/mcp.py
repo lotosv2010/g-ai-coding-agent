@@ -47,8 +47,7 @@ EXAMPLES = """\
   gaca mcp add corridor https://app.corridor.dev/api/mcp -H "Authorization: Bearer xxx"
 
   # 添加本地进程并注入环境变量（-- 之后是启动命令及其参数）:
-  # 本地进程请钉版本并加 -y，@latest 首次运行要现下载，容易连接失败。
-  gaca mcp add playwright -e API_KEY=xxx -- npx -y @playwright/mcp@0.0.87
+  gaca mcp add playwright -e API_KEY=xxx -- npx -y @playwright/mcp@latest
 
   # 显式声明连接方式（缺省按地址推断）:
   gaca mcp add legacy https://example.com/sse -t sse

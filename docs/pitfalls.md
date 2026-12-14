@@ -85,9 +85,11 @@ pwsh -File scripts/setup-sandbox.ps1     # 初始化 Lima 沙盒（后续阶段�
 - 第三方托管 MCP 需要 `fastmcp.Client(transport, mode="legacy")`，否则会卡在协议协商。
 - LangChain 侧用 `langchain.mcp.MCPAdapter`（来自 `langchain[mcp]` extra），不是 `langchain-mcp-adapters`。
 - 带鉴权头的远程 MCP 用 `StreamableHttpTransport(url, headers={...})`。
-- `npx @scope/pkg@latest` 首次运行要在 initialize 之前下载包，冷缓存时表现为 `MCPError: Connection closed`
-  （子进程还没吐出 JSON-RPC 就退出），第二次就正常。标准化写法是钉版本 + `-y`：
-  `npx -y @playwright/mcp@0.0.87`；`@latest` 既不可复现也会在每次升级后重演一次冷启动。
+- `npx @scope/pkg@latest` 每次启动都要访问 npm registry（`@latest` 要解析版本），内网源不通、
+  离线或冷缓存首发下载时，子进程会在 initialize 之前退出，表现为 `MCPError: Connection closed`。
+  `mcps/client.py` 因此对这类文案自动重连（最多 3 轮、1s/2s 退避）：整连抛异常与「个别后端失败、
+  其余照常返回」两条路径都会重试，重连时关掉上一轮的 adapter 不留孤儿进程。
+  配置错误（`Client failed to connect: [WinError 2]`）不重试，否则每个写错的服务都白等两轮。
 - 多服务合成 `MCPConfigTransport` 时，`fastmcp.server.providers.proxy` 对每个已连接后端打一条
   INFO「Proxy detected connected client…」，是噪音不是错误。`mcps/client.py` 连上前把该 logger
   提到 WARNING；真正的失败仍以 `MCPError` 异常抛出。

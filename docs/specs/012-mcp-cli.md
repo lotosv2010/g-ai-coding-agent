@@ -101,7 +101,7 @@ config ← mcps ← cli
 ## 验收
 
 1. `gaca mcp list`（空）→ 空表提示「还没有配置 MCP 服务」，退出码 0。
-2. `gaca mcp add playwright -- npx -y @playwright/mcp@0.0.87` → 写入 `command` / `args`，
+2. `gaca mcp add playwright -- npx -y @playwright/mcp@latest` → 写入 `command` / `args`，
    `mcp_enabled: true`，打印路径。
 3. `gaca mcp get playwright` → JSON（敏感值遮罩）；`mcp list` 显示类型 `stdio`、目标 `npx …`、已启用。
 4. `gaca mcp add sentry https://mcp.sentry.dev/mcp -H "Authorization: Bearer x"` → 写 `url` / `headers`，

@@ -14,7 +14,7 @@
 ```json
 {
   "mcpServers": {
-    "playwright": { "command": "npx", "args": ["-y", "@playwright/mcp@0.0.87"] }
+    "playwright": { "command": "npx", "args": ["-y", "@playwright/mcp@latest"] }
   }
 }
 ```
@@ -76,13 +76,14 @@ config ← mcps ← agents ← cli
 ```python
 @dataclass(slots=True)
 class McpToolHandle:
-    tools: list[BaseTool]
-    servers: tuple[str, ...]
-    tool_names: dict[str, tuple[str, ...]]   # 服务名 → 工具名，供 /mcp 展示
-    error: str | None
+    tools: list[BaseTool] = field(default_factory=list)
+    servers: tuple[str, ...] = ()
+    tool_names: dict[str, tuple[str, ...]] = field(default_factory=dict)   # 服务名 → 工具名，供 /mcp 展示
+    failed: dict[str, str] = field(default_factory=dict)                   # 服务名 → 连接失败原因
+    error: str | None = None
     @property
-    def enabled(self) -> bool
-    async def aclose(self) -> None           # 幂等，异常吞掉
+    def failure_note(self) -> str             # 失败服务与原因拼成一句话
+    async def aclose(self) -> None            # 幂等，异常吞掉
 
 def check_mcp_server(name: str, server: dict[str, Any]) -> str | None
 async def load_mcp_tools(settings: Settings) -> McpToolHandle
@@ -111,9 +112,15 @@ tools = await adapter.list_tools()
   `McpToolHandle.failed`。REPL 启动时用 `failure_note` 打一行「连接失败，已跳过」，
   `/mcp` 在对应服务下显示原因。全部后端都连不上时不抛错，只是工具数为 0、`failed`
   列出全部服务；`error` 只在配置解析 / import 等启动期异常时出现，里面也带上明细。
+- 瞬时失败自动重连：`@latest` 每次启动都要访问 npm registry，内网源抖动或冷缓存首发
+  下载会让子进程在 `initialize` 之前退出，重连一次通常就好。判定只认
+  `Connection closed` 开头的文案（`_is_transient`），最多 3 轮、退避 1s / 2s；
+  「整连抛异常」与「个别后端失败、其余照常返回」两条路径都会重试，重连前先关掉上一轮
+  adapter，不留孤儿进程。配置错误（`Client failed to connect: [WinError 2]`）不重试。
 - SDK 的错误文案不带排查方向：`Connection closed` 与 `Server returned an error response`
-  这两种在原文后追加一句提示（`mcps/client.py::_REASON_HINTS`），启动提示与 `/mcp` 同时生效；
-  其余文案原样保留。
+  这两种在原文后追加一句提示（`mcps/client.py::_REASON_HINTS`；`Connection closed` 的
+  提示说明 `@latest` 每次启动要访问 registry、代理变量不在 stdio 继承白名单里），
+  启动提示与 `/mcp` 同时生效；其余文案原样保留。
 
 ## 向导
 
@@ -159,7 +166,7 @@ tools = await adapter.list_tools()
 | `mcp_enabled` | `false` | 主开关；顶层也接受 `mcpEnabled` |
 | `mcp_servers` | `{}` | 服务表；顶层也接受 `mcpServers` |
 | `<name>.command` | — | stdio：启动命令，如 `npx` |
-| `<name>.args` | — | stdio：参数数组，如 `["-y", "@playwright/mcp@0.0.87"]` |
+| `<name>.args` | — | stdio：参数数组，如 `["-y", "@playwright/mcp@latest"]` |
 | `<name>.env` | — | stdio：**替换**而非合并进程环境；代理变量要显式写 |
 | `<name>.cwd` / `<name>.timeout`（毫秒） | — | stdio：透传给 fastmcp |
 | `<name>.url` | — | remote：服务地址，如 `https://host/mcp` |
@@ -167,8 +174,9 @@ tools = await adapter.list_tools()
 
 `command` 与 `url` 至少配一个；两个都写时 fastmcp 按自身规则处理，向导不拦。
 配置文件仍是顶层整键覆盖（`005`）：项目级要覆盖用户级，就把整张 `mcp_servers` 写全。
-文档示例建议钉版本号，`@latest` 不可复现；stdio 的 `npx` 一律写成 `npx -y <包>@<版本>`，
-否则首次运行要下载包，表现为 `MCPError: Connection closed`（见 `docs/pitfalls.md`）。
+示例统一用 `@latest`：`@latest` 每次启动都要访问 npm registry 解析版本，内网源抖动或冷缓存
+首发下载时子进程会在 `initialize` 前退出，`mcps/client.py` 已对这类瞬时故障自动重连（见
+`docs/pitfalls.md`），不需要为此钉死版本号。
 
 ## 安全边界
 
@@ -204,7 +212,8 @@ tools = await adapter.list_tools()
 5. 配置文件写 `mcpEnabled` / `mcpServers`：`load_file_config()` 读回 `mcp_enabled` / `mcp_servers`。
 6. 启用后 `/mcp` 逐服务列出「√ 已连接 · K 个工具」或「× 无工具」，附工具名与总数。
 7. 命令不存在 / 服务连不上：不再打印 traceback，只打一行「MCP 服务连接失败，已跳过：<服务（原因）>」，
-   会话仍可正常对话；`/mcp` 在对应服务下显示「× 无工具 · 原因」。
+   会话仍可正常对话；`/mcp` 在对应服务下显示「× 无工具 · 原因」。瞬时 `Connection closed`
+   自动重连至多 3 次（1s / 2s 退避），配置错误（`[WinError 2]`）不重试。
 8. `/model` 切换模型后子进程 PID 不变（工具复用，不重连）。
 9. 退出 REPL 后无残留 MCP 子进程。
 10. `mcp_elicitation` 中断：打印提示并自动拒绝，图从暂停处继续。

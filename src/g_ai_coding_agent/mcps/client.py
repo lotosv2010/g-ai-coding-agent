@@ -4,11 +4,13 @@
 不受 `mcp_enabled` 控制。配置沿用 Claude Desktop 的 `mcpServers` 结构，stdio（`command`/`args`/`env`/`cwd`）
 与 remote（`url`/`headers`）都支持。依赖 `langchain.mcp.MCPAdapter` + `fastmcp`，
 任何异常都软着陆成「无工具 + 错误说明」，调用方（`cli/repl.py`）据此降级而不崩会话。
+`Connection closed` 这类瞬时故障会自动重连，避免 npx 偶发拉包失败就丢掉整个服务。
 规格见 `docs/specs/011-mcp-integration.md` 与 `docs/specs/015-rag-mcp-service.md`。
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from dataclasses import dataclass, field
@@ -44,17 +46,22 @@ class McpToolHandle:
     @property
     def failure_note(self) -> str:
         """连接失败的服务与原因，一句话；全部可用时为空串。"""
-        return "、".join(f"{name}（{reason}）" for name, reason in self.failed.items())
+        return _failure_note(self.failed)
 
     async def aclose(self) -> None:
         """关闭 adapter（幂等）；Windows 上不关会残留 node / chromium 孤儿进程。"""
         adapter, self._adapter = self._adapter, None
-        if adapter is None:
-            return
-        try:
-            await adapter.__aexit__(None, None, None)
-        except Exception:  # noqa: BLE001 - 关闭失败不该阻塞退出
-            ...
+        await _close_adapter(adapter)
+
+
+async def _close_adapter(adapter: Any) -> None:
+    """关掉一轮连接拿到的 adapter；失败只吞掉，不阻塞会话退出。"""
+    if adapter is None:
+        return
+    try:
+        await adapter.__aexit__(None, None, None)
+    except Exception:  # noqa: BLE001 - 关闭失败不该阻塞退出
+        ...
 
 
 def _group_tools(names: list[str], servers: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
@@ -93,7 +100,10 @@ def _brief_reason(exc: BaseException | None) -> str:
 
 #: SDK 的错误文案不带排查方向；命中时在原文后追加一句提示，其余文案原样保留。
 _REASON_HINTS = {
-    "Connection closed": "服务进程启动后即退出，常见于首次运行需下载包、Node 版本不符或命令不存在",
+    "Connection closed": (
+        "服务进程握手前就退出了：`@latest` 每次启动都要访问 npm registry，内网源不通或离线即失败；"
+        "也可能是 Node 版本不符、命令不存在。代理等变量不在 stdio 子进程的继承白名单里，需写进服务 env"
+    ),
     "Server returned an error response": "远程服务返回 4xx/5xx，常见于鉴权头（token）无效、过期或不完整",
 }
 
@@ -124,6 +134,78 @@ class _ConnectFailureCollector(logging.Filter):
         name = str(record.args[0]) if record.args else "?"
         self.failed[name] = _failure_reason(record.exc_info[1] if record.exc_info else None)
         return False
+
+
+#: 握手前退出的瞬时故障才值得重试：`@latest` 每次启动都要访问 npm registry，
+#: 内网源抖动或冷缓存首发下载都会让子进程在 initialize 之前退出一次，重连通常就好。
+_TRANSIENT_REASON = "Connection closed"
+_MAX_ATTEMPTS = 3
+_RETRY_DELAYS = (1.0, 2.0)
+
+
+def _failure_note(failed: dict[str, str]) -> str:
+    """服务名（原因）拼成一句话。"""
+    return "、".join(f"{name}（{reason}）" for name, reason in failed.items())
+
+
+def _is_transient(failed: dict[str, str], exc: BaseException | None) -> bool:
+    """失败原因是不是「握手前退出」这类瞬时故障。
+
+    配置错误走的是 `Client failed to connect: [WinError 2]`，不重试；
+    否则每个写错的服务都要白等两轮退避。
+    """
+    reasons = list(failed.values()) or [_failure_reason(exc)]
+    return any(reason.startswith(_TRANSIENT_REASON) for reason in reasons)
+
+
+class _ConnectAttemptError(Exception):
+    """一轮连接失败：带上这一轮收集到的各服务原因与原始异常。"""
+
+    def __init__(self, failed: dict[str, str], cause: BaseException) -> None:
+        super().__init__(str(cause))
+        self.failed = failed
+        self.cause = cause
+
+
+async def _connect_once(
+    servers: dict[str, Any],
+) -> tuple[list[BaseTool], Any, dict[str, str]]:
+    """连一轮，返回（工具、adapter、连不上的服务及原因）。
+
+    多服务时个别后端失败只记进第三个返回值；配置解析、单服务握手等启动期异常
+    包成 `_ConnectAttemptError` 抛出，由调用方决定重试还是降级。
+    """
+    collector = _ConnectFailureCollector()
+    # 连接失败的 warning 带完整 traceback，由收集器拦下、改成一句话汇报。
+    connect_logger = logging.getLogger("fastmcp.client.transports.config")
+    connect_logger.addFilter(collector)
+    adapter: Any = None
+    try:
+        # 导入 langchain.mcp 会发 Beta 警告；contextvar 在 with 块外失效，
+        # 所以 beta 模块的 import 必须写在 with 块内。
+        from langchain_core._api import suppress_langchain_beta_warning
+
+        with suppress_langchain_beta_warning():
+            from fastmcp import Client
+            from fastmcp.client.transports import MCPConfigTransport
+            from fastmcp.mcp_config import MCPConfig
+            from langchain.mcp import MCPAdapter
+
+        # 归一化后的字段名要还原成 fastmcp 认识的 mcpServers，否则报「No MCP servers defined」。
+        config = MCPConfig.from_dict({"mcpServers": servers})
+        client = Client(
+            MCPConfigTransport(config),
+            mode="legacy",  # 第三方托管 MCP 必须 legacy，否则卡协议协商
+            timeout=300,
+        )
+        adapter = MCPAdapter(client)
+        tools = await adapter.list_tools()
+        return tools, adapter, dict(collector.failed)
+    except Exception as exc:  # 包装成重试信号，由调用方决定重试还是降级
+        await _close_adapter(adapter)  # list_tools 失败时 adapter 已建好，就地关掉
+        raise _ConnectAttemptError(dict(collector.failed), exc) from exc
+    finally:
+        connect_logger.removeFilter(collector)
 
 
 def check_mcp_server(name: str, server: dict[str, Any]) -> str | None:
@@ -203,47 +285,40 @@ async def load_mcp_tools(
             else None
         )
     servers = _with_default_cwd(servers, state_dir)
-    collector = _ConnectFailureCollector()
-    try:
-        # 多服务合成时 fastmcp 会对每个已连接后端打一条「Proxy detected connected client…」INFO，
-        # 纯噪音；真正的失败仍以异常抛出，不靠这行日志。
-        logging.getLogger("fastmcp.server.providers.proxy").setLevel(logging.WARNING)
+    # 多服务合成时 fastmcp 会对每个已连接后端打一条「Proxy detected connected client…」INFO，
+    # 纯噪音；真正的失败仍以异常抛出，不靠这行日志。
+    logging.getLogger("fastmcp.server.providers.proxy").setLevel(logging.WARNING)
 
-        # 连接失败的 warning 带完整 traceback，由收集器拦下、改成一句话汇报。
-        connect_logger = logging.getLogger("fastmcp.client.transports.config")
-        connect_logger.addFilter(collector)
+    failed: dict[str, str] = {}
+    last_error: BaseException | None = None
+    for attempt in range(1, _MAX_ATTEMPTS + 1):
         try:
-            # 导入 langchain.mcp 会发 Beta 警告；contextvar 在 with 块外失效，
-            # 所以 beta 模块的 import 必须写在 with 块内。
-            from langchain_core._api import suppress_langchain_beta_warning
+            tools, adapter, failed = await _connect_once(servers)
+        except _ConnectAttemptError as exc:
+            failed, last_error = exc.failed, exc.cause
+            # 命令不存在、配置写错之类重试也没用，只对握手前退出这类瞬时故障再试。
+            if attempt == _MAX_ATTEMPTS or not _is_transient(failed, last_error):
+                break
+            await asyncio.sleep(_RETRY_DELAYS[attempt - 1])
+            continue
+        # 个别服务在握手前退出时 fastmcp 只告警，其余服务照常返回——这种「部分失败」
+        # 同样值得整组重连，否则那行「已跳过」在瞬时故障下仍会出现。
+        if failed and attempt < _MAX_ATTEMPTS and _is_transient(failed, None):
+            await _close_adapter(adapter)
+            await asyncio.sleep(_RETRY_DELAYS[attempt - 1])
+            continue
+        names = [tool.name for tool in tools]
+        return McpToolHandle(
+            tools=tools,
+            servers=tuple(servers),
+            tool_names=_group_tools(names, tuple(servers)),
+            failed=failed,
+            _adapter=adapter,
+        )
 
-            with suppress_langchain_beta_warning():
-                from fastmcp import Client
-                from fastmcp.client.transports import MCPConfigTransport
-                from fastmcp.mcp_config import MCPConfig
-                from langchain.mcp import MCPAdapter
-
-            # 归一化后的字段名要还原成 fastmcp 认识的 mcpServers，否则报「No MCP servers defined」。
-            config = MCPConfig.from_dict({"mcpServers": servers})
-            client = Client(
-                MCPConfigTransport(config),
-                mode="legacy",  # 第三方托管 MCP 必须 legacy，否则卡协议协商
-                timeout=300,
-            )
-            adapter = MCPAdapter(client)
-            tools = await adapter.list_tools()
-            names = [tool.name for tool in tools]
-            return McpToolHandle(
-                tools=tools,
-                servers=tuple(servers),
-                tool_names=_group_tools(names, tuple(servers)),
-                failed=dict(collector.failed),
-                _adapter=adapter,
-            )
-        finally:
-            connect_logger.removeFilter(collector)
-    except Exception as exc:  # noqa: BLE001 - 启动 / 协议错误统一降级
-        handle = McpToolHandle(failed=dict(collector.failed))
-        detail = handle.failure_note
-        handle.error = f"MCP 服务启动失败：{detail}；{exc}" if detail else f"MCP 服务启动失败：{exc}"
-        return handle
+    handle = McpToolHandle(failed=failed)
+    detail = handle.failure_note
+    handle.error = (
+        f"MCP 服务启动失败：{detail}；{last_error}" if detail else f"MCP 服务启动失败：{last_error}"
+    )
+    return handle
