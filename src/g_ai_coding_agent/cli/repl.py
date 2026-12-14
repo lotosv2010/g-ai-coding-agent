@@ -382,14 +382,17 @@ class _Session:
 
     async def _show_rag(self, argument: str | None) -> None:
         """`/rag`：不带参数看配置；带问题时用纯客户端试检索，不经 Agent 图。"""
+        # 与 MCP 服务端同一策略：每次重读配置，改完 `~/.gaca/config.json` 无需重启会话。
+        get_settings.cache_clear()
+        settings = get_settings()
         try:
-            client = build_rag_client(self.settings)
+            client = build_rag_client(settings)
         except RagConfigError as exc:
             print_rag_status(None, enabled=True, problem=str(exc))
             return
 
         if not argument:
-            print_rag_status(client, enabled=self.settings.rag_enabled)
+            print_rag_status(client, enabled=settings.rag_enabled)
             return
         if client is None:
             print_rag_status(None, enabled=False)

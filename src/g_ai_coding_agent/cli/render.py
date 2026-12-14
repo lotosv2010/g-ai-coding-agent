@@ -20,6 +20,7 @@ from rich.text import Text
 
 from g_ai_coding_agent.config import user_config_path
 
+from .redact import mask_args, mask_url
 from .terminal import can_encode
 
 if TYPE_CHECKING:
@@ -672,12 +673,14 @@ def _mcp_target(server: object) -> str:
     if not isinstance(server, dict):
         return str(server)
     if server.get("url"):
-        return str(server["url"])
+        # 地址里的 ?key=… 是密钥，`gaca mcp list` 会被截图/贴到聊天里。
+        return mask_url(str(server["url"]))
     command = str(server.get("command") or "")
     args = server.get("args") or []
     if isinstance(args, str):
         args = args.split()
-    return " ".join([command, *(str(arg) for arg in args)]) if args else command
+    masked = mask_args([str(arg) for arg in args])
+    return " ".join([command, *masked]) if masked else command
 
 
 def print_mcp_status(
@@ -785,7 +788,7 @@ def print_rag_status(
     console.print(Text(f"业务空间：{client.workspace_id}", style="dim"))
     console.print(Text(f"检索服务：{client.agent_id}", style="dim"))
     console.print(Text(f"endpoint：{client.endpoint}", style="dim"))
-    console.print(Text(f"超时：{client.timeout}s", style="dim"))
+    console.print(Text(f"超时：{client.timeout:g}s", style="dim"))
 
     if not client.knowledge_bases:
         console.print(

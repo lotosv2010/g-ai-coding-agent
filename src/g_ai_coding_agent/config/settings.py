@@ -176,9 +176,9 @@ class Settings(BaseSettings):
             "同样明文落盘、文件 0600。"
         ),
     )
-    rag_timeout_seconds: int = Field(
+    rag_timeout_seconds: float = Field(
         default=RAG_TIMEOUT_SECONDS,
-        description="单次知识库检索的超时秒数（GAI_RAG_TIMEOUT_SECONDS）。",
+        description="单次知识库检索的超时秒数（GAI_RAG_TIMEOUT_SECONDS，可带小数）。",
     )
 
     executor: str = Field(

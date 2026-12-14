@@ -15,7 +15,7 @@
 | --- | --- | --- |
 | `gaca mcp add <name> <commandOrUrl> [args...]` | 新增服务；成功后自动把 `mcp_enabled` 置 `true` | 0 / 1 |
 | `gaca mcp list` | 表格：名称 / 类型 / 目标 / 状态；空表时提示 `gaca mcp add` | 0 |
-| `gaca mcp get <name>` | `console.print_json` 打印原始配置 dict，附启用状态 | 0 / 1 |
+| `gaca mcp get <name>` | `console.print_json` 打印服务配置 dict（敏感值已遮罩），附启用状态 | 0 / 1 |
 | `gaca mcp remove <name>` | 删除；删空时自动 `mcp_enabled=false` 并提示 | 0 / 1 |
 | `gaca mcp help [command]` | 无参打印命令组帮助；带参打印该子命令帮助 | 0 / 1 |
 
@@ -89,6 +89,10 @@ config ← mcps ← cli
 ## 边界
 
 - `list` 不联网、不拉起子进程：它只读配置；「是否连得上」由会话里的 `/mcp` 回答。
+- `list` / `get` 的输出经 `cli/redact.py` 遮罩：`apiKey` / `accessKey` / `token` /
+  `secret` / `password` / `authorization` / `credential` 类键、`Authorization` 头的后半段、
+  URL 查询串里的敏感参数、命令行参数里的 `KEY=value` 都会保留首尾 4 位（或整体 `***`）。
+  完整值以配置文件为准，命令只用于核对结构。
 - 不做 `add-from-json` / `add-from-claude-desktop` / `login` / `logout` / `reset-project-choices`：
   粘贴 JSON 的导入需求已由向导移除，需要时直接编辑配置文件。
 - 不写项目级配置：要按项目隔离，就手工写 `.gaca/config.json`。
@@ -99,7 +103,7 @@ config ← mcps ← cli
 1. `gaca mcp list`（空）→ 空表提示「还没有配置 MCP 服务」，退出码 0。
 2. `gaca mcp add playwright -- npx -y @playwright/mcp@0.0.87` → 写入 `command` / `args`，
    `mcp_enabled: true`，打印路径。
-3. `gaca mcp get playwright` → 原始 JSON；`mcp list` 显示类型 `stdio`、目标 `npx …`、已启用。
+3. `gaca mcp get playwright` → JSON（敏感值遮罩）；`mcp list` 显示类型 `stdio`、目标 `npx …`、已启用。
 4. `gaca mcp add sentry https://mcp.sentry.dev/mcp -H "Authorization: Bearer x"` → 写 `url` / `headers`，
    `list` 显示类型 `http`。
 5. 重名 `add` → 报错退出 1，原配置不变。

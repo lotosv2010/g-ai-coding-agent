@@ -187,10 +187,13 @@ async def load_mcp_tools(
     `state_dir` 给 stdio 服务提供缺省工作目录，避免子进程把产物写进启动目录；
     `project_root` 传给内置 rag 服务，让它读到该项目级的 `.gaca/config.json`。
     内置 rag 服务由 `rag_enabled` 单独控制，不受 `mcp_enabled` 约束。
+
+    优先级：`mcp_enabled` 是第三方服务的总开关，关着时整张 `mcpServers` 都不生效
+    （包括用户自定义的同名 `rag`）；开着时，同名条目以用户配置为准，可指向远程或
+    自定义启动方式。
     """
     own = rag_server_spec(settings, project_root=project_root or Path.cwd())
     servers: dict[str, Any] = dict(settings.mcp_servers or {}) if settings.mcp_enabled else {}
-    # 用户在 `mcpServers` 里配置了同名服务时以用户为准（可指向远程或自定义启动方式）。
     if own is not None and SERVER_NAME not in servers:
         servers[SERVER_NAME] = own
     if not servers:

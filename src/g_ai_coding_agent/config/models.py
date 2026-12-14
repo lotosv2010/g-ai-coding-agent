@@ -109,8 +109,8 @@ class GacaConfig(BaseModel):
         default=None,
         description="百炼 OpenAPI AccessKey Secret（明文落盘，文件权限 0600）。",
     )
-    rag_timeout_seconds: int | None = Field(
-        default=None, description="单次知识库检索的超时秒数。"
+    rag_timeout_seconds: float | None = Field(
+        default=None, description="单次知识库检索的超时秒数，可带小数。"
     )
     debug: bool | None = Field(
         default=None,

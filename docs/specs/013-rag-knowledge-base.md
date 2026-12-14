@@ -90,9 +90,10 @@ system_prompt = _system_prompt(workdir, mcp=bool(mcp_tools), rag=settings.rag_en
 - `_system_prompt(..., rag=True)` 在 `format()` **之后**追加 `_RAG_SECTION`（避免用户文案里的 `{`
   被当模板占位符）：先检索再回答、引用标文档名与章节、检索不到就说没命中、`_` 前缀字段不引用。
   段落不硬编码工具名——多 MCP 服务时工具名会带 `{server}_` 前缀（`rag_kb_search`）。
-- 服务端首次调用时才 `build_rag_client()`：开关关 → 工具返回「未启用」文案；开关开但缺
+- 每次工具调用都重读配置并重建 `RagClient`（`get_settings.cache_clear()` 后取新值）：
+  开关关 → 工具返回「未启用」文案；开关开但缺
   `rag_api_key` / `rag_workspace_id` / `rag_agent_id` → 捕获 `RagConfigError` 返回提示
-  （只点名缺失字段，消息不含密钥），不抛异常穿出 MCP 边界。
+  （只点名缺失字段，消息不含密钥），不抛异常穿出 MCP 边界。改完配置文件无需重启会话。
 
 ## 配置
 
@@ -107,7 +108,7 @@ system_prompt = _system_prompt(workdir, mcp=bool(mcp_tools), rag=settings.rag_en
 | `rag_knowledge_bases` | `dict[str, str] = {}` | 别名 → 知识库 `pipeline_id` |
 | `rag_access_key_id` | `str \| None` | 百炼 OpenAPI AccessKey ID；上传 / 重建索引等管理接口才用 |
 | `rag_access_key_secret` | `SecretStr \| None` | 百炼 OpenAPI AccessKey Secret；与 `rag_api_key` 同样明文落盘 |
-| `rag_timeout_seconds` | `int = 30` | 单次检索超时；`<= 0` 回落 30 |
+| `rag_timeout_seconds` | `float = 30` | 单次检索超时，可带小数；`<= 0` 回落 30 |
 
 配置文件同样接受 camelCase（`ragEnabled` / `ragApiKey` / `ragWorkspaceId` / `ragAgentId` /
 `ragKnowledgeBases` / `ragAccessKeyId` / `ragAccessKeySecret` / `ragTimeoutSeconds`），归一化在
@@ -143,10 +144,10 @@ kb_list() -> str
 | 未知别名 | 「未知知识库别名「X」；可用别名：…。」（不发网络） |
 | `RagConfigError` | 「知识库未配置：缺少 X、Y；写入 `~/.gaca/config.json` 或设置 `GAI_*` 环境变量后重试。」 |
 | 401/403 或 `InvalidApiKey` | 「百炼 API Key 无效或缺失，请检查 rag_api_key。」 |
-| 429 或 `THROTTLING*` | 「知识库限流（标准版每 10 秒 10 次），请稍后重试。」 |
+| 429 或 `THROTTLING*` | 按 `Retry-After` 退避重试一次（封顶 2s）；仍失败才返回「知识库限流（标准版每 10 秒 10 次），请稍后重试。」 |
 | 其他 `>=400` 或 `success is False` | 「检索失败（HTTP N）：code message」原样带出 |
 | 非 JSON 对象响应 | 「检索失败（HTTP N）：响应不是 JSON 对象。」 |
-| `httpx.TimeoutException` | 「检索超时（Ns），可调大 rag_timeout_seconds 后重试。」 |
+| `httpx.TimeoutException` | 「检索超时（Ns，`:g` 去零），可调大 rag_timeout_seconds 后重试。」 |
 | 其他 `httpx.HTTPError` | 「检索失败：…」 |
 
 ## 命令 `/rag`

@@ -38,22 +38,19 @@ mcp = FastMCP(
     ),
 )
 
-#: 客户端缓存：常驻进程里首次调用才读配置；配置在进程生命周期内不变。
-_client: RagClient | None = None
-
-
+#: 客户端不缓存：每次工具调用都重读配置，`/rag` 与 MCP 工具因此总看同一份磁盘状态
+#: （改完 `~/.gaca/config.json` 无需重启会话）。`httpx` 连接池在 `rag/search.py` 内复用，
+#: 重建 `RagClient` 不付连接成本。
 def _rag() -> RagClient:
-    """取客户端；未启用或配置不全时抛 `RagConfigError`（`RagError` 子类）。"""
-    global _client
-    if _client is None:
-        client = build_rag_client(get_settings())
-        if client is None:
-            raise RagError(
-                "知识库检索未启用：在 `gaca init` 的「知识库」项里打开，"
-                "或设置 GAI_RAG_ENABLED=true 后重试。"
-            )
-        _client = client
-    return _client
+    """按当前配置取客户端；未启用或配置不全时抛 `RagConfigError`（`RagError` 子类）。"""
+    get_settings.cache_clear()
+    client = build_rag_client(get_settings())
+    if client is None:
+        raise RagError(
+            "知识库检索未启用：在 `gaca init` 的「知识库」项里打开，"
+            "或设置 GAI_RAG_ENABLED=true 后重试。"
+        )
+    return client
 
 
 @mcp.tool(
@@ -121,7 +118,11 @@ def main(argv: list[str] | None = None) -> None:
         default=None,
         help="项目根目录；用于读取项目级 .gaca/config.json。",
     )
-    args = parser.parse_args(argv)
+    args, unknown = parser.parse_known_args(argv)
+    if unknown:
+        # 启动描述由本仓库控制；这里的未知参数多半是版本错配（旧客户端 + 新服务端）。
+        # 只告警并继续，避免整个会话表现为「Connection closed」。
+        logger.warning("忽略未知参数：%s", " ".join(unknown))
 
     if args.project_root is not None:
         # 顺序与 `cli/main.py::_prepare` 一致：先设根，再清缓存，否则读到旧的项目配置。

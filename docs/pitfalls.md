@@ -101,8 +101,9 @@ pwsh -File scripts/setup-sandbox.ps1     # 初始化 Lima 沙盒（后续阶段�
 - `FastMCP.run()` 默认打印 banner，且 `log_server_banner()` 会调 `check_for_newer_version()` **发网络请求**；
   stdio 服务端必须 `show_banner=False`（`servers/rag.py`）。
 - stdio 子进程的环境变量是「白名单 + 显式 `env`」（`get_default_environment() | server.env`），
-  `PATH` / `HOME` 会继承，自定义变量不会。`GAI_*` 必须在启动描述里显式透传，
-  否则子进程里的 `get_settings()` 只能看到配置文件，看不到父进程的 `GAI_*` 覆盖。
+  `PATH` / `HOME` 会继承，自定义变量不会。内置服务按**显式白名单**透传（`mcps/rag.py::ENV_KEYS`），
+  不要用 `GAI_` 前缀全量带：前缀会把 AccessKey 一起送进只读子进程。
+  漏掉的键在子进程里就是空值，`get_settings()` 只能读到配置文件。
 - stdio 的 **stdout 就是 JSON-RPC 通道**：服务端任何 `print()` / Rich 输出都会污染协议，
   表现为客户端 `MCPError: Connection closed` 或解析失败。服务端日志只能走 `logging`（默认 stderr）。
 - 多服务合成时 `MCPConfigTransport` 给工具名加 `{server}_` 前缀（`rag_kb_search`），单服务时不加。
@@ -118,6 +119,7 @@ pwsh -File scripts/setup-sandbox.ps1     # 初始化 Lima 沙盒（后续阶段�
 - 错误不一定靠 HTTP 状态码：`success=false` / `status="ERROR"` 也可能带 200。必须显式检查 `success`，
   并以 `code`（`InvalidApiKey`、`THROTTLING.pipelineQPSLimit`…）做分支。
 - 标准版知识库限流 **每 10 秒 10 次**（`429`）；模型一次回答可能连发多次 `kb_search`。
+  `rag/search.py` 按 `Retry-After` 退避重试一次（封顶 2s），仍失败才报限流文案。
 - 知识库只在**华北2（北京）与新加坡**可用；endpoint 以 `{workspaceId}` 为子域，换地域要改
   `RAG_BASE_URL_TEMPLATE`。
 - 接口要求传 `images` 时不能是空数组；纯文本检索**不要**带这个字段。
@@ -200,6 +202,12 @@ pwsh -File scripts/setup-sandbox.ps1     # 初始化 Lima 沙盒（后续阶段�
   不要依赖 `.env`；配置走 `GAI_*` 环境变量或 `~/.gaca/config.json` / `.gaca/config.json`。
 - 项目级配置跟随**项目根**（`set_project_root()`），不是 `Path.cwd()`；`get_settings()` 有 `lru_cache`，
   改变项目根后必须 `cache_clear()`，否则仍读到上一个项目的配置。
+- 长驻进程要**每次调用前**重读配置：`/rag`（`cli/repl.py`）与 MCP 服务端（`servers/rag.py`）都在
+  执行前 `get_settings.cache_clear()` 再取新值，改完 `~/.gaca/config.json` 无需重启会话；
+  只给其中一条通路加重读，两边就会看到不同状态。
+- `gaca mcp list/get` 打印的是配置原文，输出前必须过 `cli/redact.py`（敏感键、`Authorization`
+  头后半段、URL 查询串、`KEY=value` 参数）。新增展示字段时别绕过它，否则 token 直接落到终端
+  与截图里。
 - `debug` 不是日志级别开关：它经 `create_deep_agent(debug=)` 传给 `graph.compile(debug=)`，
   langgraph 据此把 `print_mode` 设成 `["updates", "values"]` 并直接 `print` 原始状态到 stdout。
   与 `logging` 无关，调它不会让 logger 变详细（`--trace` 是另一条渲染路径，也不读它）。

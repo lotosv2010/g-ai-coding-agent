@@ -18,9 +18,11 @@ from g_ai_coding_agent.config import (
     load_scope_config,
     project_config_path,
     save_config,
+    user_config_path,
 )
 from g_ai_coding_agent.mcps import check_mcp_server
 
+from .redact import mask_mapping
 from .render import console, print_error, print_info, print_mcp_servers
 
 __all__ = ["mcp_app", "with_mcp_servers"]
@@ -138,12 +140,13 @@ def list_command() -> None:
 def get_command(
     name: str = typer.Argument(..., help="服务名。"),
 ) -> None:
-    """打印一个 MCP 服务的原始配置。"""
+    """打印一个 MCP 服务的配置；密钥、请求头与 URL 查询串已遮罩。"""
     cfg = _load_user()
     servers = cfg.mcp_servers or {}
     if name not in servers:
         _fail(f"没有名为 {name} 的 MCP 服务；运行 `gaca mcp list` 查看已有服务。")
-    console.print_json(data=servers[name])
+    console.print_json(data=mask_mapping(servers[name]))
+    print_info(f"敏感值已遮罩，完整值见 {user_config_path()}")
     state = "已启用" if cfg.mcp_enabled else "未启用"
     print_info(f"{name} · MCP {state}")
     note = _project_override_note()

@@ -8,6 +8,9 @@
 
 from __future__ import annotations
 
+import atexit
+import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -38,6 +41,31 @@ RAG_SEARCH_PATH = "/api/v1/indices/knowledge/search"
 #: `kb_search` 未指定条数时回给模型的默认条数（服务端已按策略召回，这里只截断）。
 DEFAULT_MAX_RESULTS = 5
 
+#: 429 / `THROTTLING*` 时退避重试的等待上限；`Retry-After` 超过它也只等这么久。
+RETRY_MAX_SECONDS = 2.0
+
+#: 没有 `Retry-After` 时的固定退避。
+RETRY_DELAY_SECONDS = 0.5
+
+#: 进程级共享的连接池：会话里可能连发多次检索，复用 TLS 连接省掉重复握手。
+#: `httpx` 仍延迟导入——未启用 RAG 的进程不付出它的 import 成本。
+_http_client: Any = None
+_http_lock = threading.Lock()
+
+
+def _http() -> Any:
+    """取共享的 `httpx.Client`；超时按请求覆盖，所以不建在连接池上。"""
+    global _http_client
+    if _http_client is None:
+        with _http_lock:
+            if _http_client is None:
+                import httpx
+
+                client = httpx.Client()
+                atexit.register(client.close)
+                _http_client = client
+    return _http_client
+
 
 @dataclass(frozen=True, slots=True)
 class RagNode:
@@ -62,12 +90,12 @@ class RagResult:
 
 @dataclass(frozen=True, slots=True)
 class RagClient:
-    """知识检索服务的纯函数客户端：一次 `search` 一个 HTTP 请求，不持有连接池。"""
+    """知识检索服务的纯函数客户端：一次 `search` 一个 HTTP 请求，复用进程级连接池。"""
 
     api_key: str
     workspace_id: str
     agent_id: str
-    timeout: int = RAG_TIMEOUT_SECONDS
+    timeout: float = RAG_TIMEOUT_SECONDS
     knowledge_bases: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -75,6 +103,26 @@ class RagClient:
         """检索 endpoint；知识库目前只在华北2（北京）与新加坡可用。"""
         base = RAG_BASE_URL_TEMPLATE.format(workspace_id=self.workspace_id).rstrip("/")
         return f"{base}{RAG_SEARCH_PATH}"
+
+    def _post(self, httpx: Any, body: dict[str, Any]) -> Any:
+        """发起检索请求；限流时按 `Retry-After` 退避重试一次。
+
+        标准版每 10 秒 10 次，模型一次回答可能连发多次 `kb_search`；一次有界重试
+        能挡掉瞬时触发，又不会让调用方长时间等待。
+        """
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        response = _http().post(
+            self.endpoint, headers=headers, json=body, timeout=self.timeout
+        )
+        if not _throttled(response):
+            return response
+        time.sleep(_retry_delay(response))
+        return _http().post(
+            self.endpoint, headers=headers, json=body, timeout=self.timeout
+        )
 
     def search(
         self,
@@ -101,18 +149,10 @@ class RagClient:
         import httpx
 
         try:
-            with httpx.Client(timeout=self.timeout) as client:
-                response = client.post(
-                    self.endpoint,
-                    headers={
-                        "Authorization": f"Bearer {self.api_key}",
-                        "Content-Type": "application/json",
-                    },
-                    json=body,
-                )
+            response = self._post(httpx, body)
         except httpx.TimeoutException as exc:
             raise RagError(
-                f"检索超时（{self.timeout}s），可调大 rag_timeout_seconds 后重试。"
+                f"检索超时（{self.timeout:g}s），可调大 rag_timeout_seconds 后重试。"
             ) from exc
         except httpx.HTTPError as exc:
             raise RagError(f"检索失败：{exc}") from exc
@@ -219,6 +259,23 @@ def _json_object(response: Any) -> dict[str, Any]:
     except ValueError:
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def _throttled(response: Any) -> bool:
+    """429 或 `code` 以 `THROTTLING` 开头：两种情况都值得退避重试一次。"""
+    if response.status_code == 429:
+        return True
+    code = str(_json_object(response).get("code") or "")
+    return code.upper().startswith("THROTTLING")
+
+
+def _retry_delay(response: Any) -> float:
+    """优先用 `Retry-After`（秒）；缺失或不是数字时用固定值，统一封顶。"""
+    try:
+        delay = float(response.headers.get("Retry-After", ""))
+    except (TypeError, ValueError):
+        delay = RETRY_DELAY_SECONDS
+    return min(max(delay, 0.0), RETRY_MAX_SECONDS)
 
 
 def _failure_text(status: int, code: str, message: Any) -> str:

@@ -24,7 +24,7 @@
 | 服务端 | `servers/rag.py` 薄壳，FastMCP 实例不进 `rag/` | `rag/` 要能被 CLI 复用；把 MCP 实例塞进库里会让 CLI 付 fastmcp 的 import 与生命周期成本 |
 | 能力边界 | MCP 只读：`kb_search` / `kb_list` | 写侧（上传、建索引、删除）破坏性大，只留在 `gaca kb` 的显式命令里 |
 | 旧通路 | 彻底删除 `build_rag_tools` | 两条通路会出现「MCP 前缀 / 无前缀」两套工具名，提示词与调试都要分叉 |
-| 配置注入 | 透传 `GAI_RAG_*` 环境变量 + `--project-root <项目根>` | 子进程的标准环境只有白名单；配置文件路径跟着项目根走，两条都要覆盖 |
+| 配置注入 | 按白名单透传 `GAI_RAG_*` 环境变量 + `--project-root <项目根>` + 显式 `cwd` | 子进程的标准环境只有白名单；配置文件路径跟着项目根走；显式 `cwd` 避免在状态目录下多建 `<state>/mcp/rag` 空目录 |
 | 开关 | `rag_enabled` 独立于 `mcp_enabled` | 只想要知识库的用户不该被迫打开第三方 MCP 总开关 |
 | 启动方式 | `sys.executable -m g_ai_coding_agent.servers.rag`，不注册 console script | 不用重新安装即可生效；避免多一个入口名 |
 | 工具命名 | 沿用 `kb_search` / `kb_list`；多服务时由 `MCPConfigTransport` 加 `rag_` 前缀 | 不引入自定义改名，提示词里不硬编码工具名 |
@@ -91,33 +91,45 @@ def main(argv: list[str] | None = None) -> None:
 
 - 入参约束（`query` 1–500、`max_results` 1–20）用 `Annotated[..., Field(...)]` 表达，
   fastmcp 据此生成 inputSchema。
-- 客户端懒构造 + 模块级缓存（`_client: RagClient | None`），首次调用才读配置、建 httpx 客户端；
-  `RagClient.search` 每次新建 `httpx.Client`，常驻服务不需要额外连接池改造。
+- 客户端不缓存：每次工具调用都 `get_settings.cache_clear()` 后重建 `RagClient`，
+  `/rag` 与 MCP 工具因此总看同一份磁盘状态（改完 `~/.gaca/config.json` 无需重启会话）。
+  `httpx` 连接池在 `rag/search.py` 内按进程复用，重建客户端不付连接成本。
+- 检索限流（429 / `code` 以 `THROTTLING` 开头）时按 `Retry-After` 退避重试一次，
+  等待封顶 2s（`RETRY_MAX_SECONDS`）；仍失败才报限流文案。
 - 错误软着陆：catch `RagError`（含 `RagConfigError`）→ `return str(exc)`，不抛异常穿出 MCP 边界。
 - **`show_banner=False` 是硬要求**：`log_server_banner()` 会查新版本并发网络请求，且走 Rich 输出。
 - **stdout 是 JSON-RPC 通道**：服务端不得 `print`；日志只走 `logging`（默认 stderr）。
-- `--project-root` 缺省 `None`（不调用 `set_project_root`，回落到当前目录）。
+- `--project-root` 缺省 `None`（不调用 `set_project_root`，回落到当前目录）；
+  未知参数只 `logging.warning` 后继续，避免版本错配时表现为「Connection closed」。
 - `pyproject.toml` 不加 console script；`servers/__init__.py` 保持空（`-m` 只需要包）。
 
 ## 注册 `mcps/rag.py`
 
 ```python
 SERVER_NAME = "rag"
+ENV_KEYS = (  # 显式白名单，不用前缀匹配
+    "GAI_RAG_ENABLED", "GAI_RAG_API_KEY", "GAI_RAG_WORKSPACE_ID",
+    "GAI_RAG_AGENT_ID", "GAI_RAG_KNOWLEDGE_BASES", "GAI_RAG_TIMEOUT_SECONDS",
+)
 
 def rag_server_spec(settings: Settings, *, project_root: Path) -> dict[str, Any] | None:
     if not settings.rag_enabled:
         return None
-    env = {k: v for k, v in os.environ.items() if k.startswith("GAI_RAG_")}
+    wanted = {key.upper() for key in ENV_KEYS}
+    env = {key: value for key, value in os.environ.items() if key.upper() in wanted}
     env.setdefault("PYTHONUTF8", "1")
     return {
         "command": sys.executable,
         "args": ["-m", "g_ai_coding_agent.servers.rag", "--project-root", str(project_root)],
         "env": env,
+        "cwd": str(project_root),
     }
 ```
 
-- 只透传 `GAI_RAG_*`（最小权限）：`GAI_*` 里还有 provider 的 API Key，
-  而 `mcpServers` 会被 `gaca mcp list/get` 展示，不该把无关密钥写进第二份。
+- 白名单而不是 `GAI_RAG_` 前缀：只读子进程用不到 AccessKey 与文档类目
+  （`GAI_RAG_ACCESS_KEY_SECRET` / `GAI_RAG_CATEGORY_ID`），不把无关密钥带进第二份环境。
+- 显式 `cwd`：`_with_default_cwd()` 只给缺 `cwd` 的 stdio 服务补 `state_dir/mcp/<name>`，
+  这里给了就跳过，不在状态目录下留空目录。
 - 配置文件层面的配置不进 `env`：子进程经 `--project-root` 自己读，避免密钥重复落盘。
 
 `mcps/client.py::load_mcp_tools()` 改动（最小侵入）：
@@ -166,12 +178,17 @@ servers = _with_default_cwd(servers, state_dir)
 ## 边界与风险
 
 - 每个会话多一个 Python 子进程（约 1–3s 启动），已在 spinner 期间执行；不做按需启动优化。
-- 子进程读不到配置的表现是工具返回「知识库未配置」：`--project-root` 与 `GAI_RAG_*` 透传
-  必须同时覆盖。
+- 子进程读不到配置的表现是工具返回「知识库未配置」：`--project-root` 与白名单环境变量
+  透传必须同时覆盖。
 - `get_settings()` 是 `lru_cache` 单例：`main()` 里必须**先** `set_project_root()` **再**
-  `cache_clear()`（与 `cli/main.py::_prepare` 同序）。
-- `RagClient.search` 每次新建 `httpx.Client`：常驻服务下每次检索仍是一次连接建立，
-  对百炼检索的延迟不构成瓶颈，暂不改成共享连接池。
+  `cache_clear()`（与 `cli/main.py::_prepare` 同序）。每次工具调用前也 `cache_clear()`，
+  让配置改动即时生效。
+- `rag/search.py` 持有一个进程级 `httpx.Client`（`atexit` 关闭），超时按请求覆盖：
+  同一服务的多次检索复用 TLS 连接，不随 `RagClient` 重建而重建。
+- `mcp_enabled=false` 时整张 `mcpServers` 都不生效（包括用户自定义的同名 `rag`）：
+  总开关的语义是「不拉起任何第三方服务」，内置 `rag` 仍由 `rag_enabled` 单独控制。
+- `gaca mcp list/get` 会打印服务配置，输出前经 `cli/redact.py` 遮罩 API Key、
+  请求头与 URL 查询串；完整值以配置文件为准。
 - 服务端进程崩溃的表现是客户端报 `MCPError: Connection closed`；`_REASON_HINTS`
   已给出排查提示，无需额外处理。
 
@@ -184,11 +201,15 @@ servers = _with_default_cwd(servers, state_dir)
 4. 同时配置其他 MCP 服务：工具名变为 `rag_kb_search` 等前缀形式，仍可调用；
    `_RAG_SECTION` 中没有硬编码工具名。
 5. API Key 写错：`kb_search` 返回「百炼 API Key 无效或缺失」，会话不退出；
-   连续调用触发 429 时返回限流文案。
+   连续调用触发限流时先退避重试一次，仍失败才返回限流文案。
 6. 项目级 `.gaca/config.json`（camelCase `ragEnabled`）在 `-w` 指定目录下能被服务端读到。
-7. `uv run python -m g_ai_coding_agent.servers.rag --project-root .` 的 stdout 无任何
-   非协议输出；用 `fastmcp.Client(StdioTransport(...))` 能 `list_tools()` 并调用 `kb_list`。
-8. `grep -rn "build_rag_tools\|tools\.rag\|tools\.bailian" src/` 无命中（`rag/` 内文档串除外）。
+7. `uv run python scripts/check_rag_mcp.py --project-root .` 通过：工具清单为
+   `kb_list` / `kb_search`，`query` 的 `minLength/maxLength` 与 `max_results` 的
+   `minimum/maximum` 与本文一致，`kb_list` 有文本响应；未启用时脚本直接返回 0。
+   该脚本同时覆盖「stdout 无任何非协议输出」——协议对话成功即证明没有污染。
+8. `gaca mcp get <name>` / `gaca mcp list` 对 API Key、`Authorization` 头、`?key=`
+   查询串显示为 `abcd…wxyz` 或 `***`，不出现完整值。
+9. `grep -rn "build_rag_tools\|tools\.rag\|tools\.bailian" src/` 无命中（`rag/` 内文档串除外）。
 
 ## 相关文件
 
@@ -196,5 +217,6 @@ servers = _with_default_cwd(servers, state_dir)
 - `src/g_ai_coding_agent/servers/rag.py`、`src/g_ai_coding_agent/mcps/rag.py`
 - `src/g_ai_coding_agent/mcps/client.py`：`load_mcp_tools` 接纳内置服务
 - `src/g_ai_coding_agent/agents/assembly.py`：删除进程内工具与提示词调整
-- `src/g_ai_coding_agent/cli/{repl,render,kb,mcp,wizard}.py`
+- `src/g_ai_coding_agent/cli/{repl,render,kb,mcp,wizard,redact}.py`
+- `scripts/check_rag_mcp.py`：协议与 schema 冒烟检查
 - 文档：`docs/specs/003-mcp-services.md`、`013`、`014`、`docs/pitfalls.md`、`README.md`、`CLAUDE.md`
