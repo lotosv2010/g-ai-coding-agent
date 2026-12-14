@@ -1,9 +1,10 @@
 """MCP 接入：把配置里的第三方 MCP 服务转成 LangChain 工具。
 
-配置沿用 Claude Desktop 的 `mcpServers` 结构，stdio（`command`/`args`/`env`/`cwd`）
+内置的知识库服务 `rag`（`mcps/rag.py`）也经这里连接，启动描述按 `rag_enabled` 追加，
+不受 `mcp_enabled` 控制。配置沿用 Claude Desktop 的 `mcpServers` 结构，stdio（`command`/`args`/`env`/`cwd`）
 与 remote（`url`/`headers`）都支持。依赖 `langchain.mcp.MCPAdapter` + `fastmcp`，
 任何异常都软着陆成「无工具 + 错误说明」，调用方（`cli/repl.py`）据此降级而不崩会话。
-规格见 `docs/specs/011-mcp-integration.md`。
+规格见 `docs/specs/011-mcp-integration.md` 与 `docs/specs/015-rag-mcp-service.md`。
 """
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ from langchain_core.tools import BaseTool
 
 from g_ai_coding_agent.config import Settings
 from g_ai_coding_agent.config.paths import MCP_DIR_NAME
+
+from .rag import SERVER_NAME, rag_server_spec
 
 __all__ = ["MCP_NAME_RE", "McpToolHandle", "check_mcp_server", "load_mcp_tools"]
 
@@ -174,17 +177,29 @@ def _with_default_cwd(servers: dict[str, Any], state_dir: Path | None) -> dict[s
 
 
 async def load_mcp_tools(
-    settings: Settings, *, state_dir: Path | None = None
+    settings: Settings,
+    *,
+    state_dir: Path | None = None,
+    project_root: Path | None = None,
 ) -> McpToolHandle:
     """按配置拉起 MCP 服务并返回工具；未启用或失败时返回空句柄。
 
-    `state_dir` 给 stdio 服务提供缺省工作目录，避免子进程把产物写进启动目录。
+    `state_dir` 给 stdio 服务提供缺省工作目录，避免子进程把产物写进启动目录；
+    `project_root` 传给内置 rag 服务，让它读到该项目级的 `.gaca/config.json`。
+    内置 rag 服务由 `rag_enabled` 单独控制，不受 `mcp_enabled` 约束。
     """
-    if not settings.mcp_enabled:
-        return McpToolHandle()
-    servers = _with_default_cwd(settings.mcp_servers or {}, state_dir)
+    own = rag_server_spec(settings, project_root=project_root or Path.cwd())
+    servers: dict[str, Any] = dict(settings.mcp_servers or {}) if settings.mcp_enabled else {}
+    # 用户在 `mcpServers` 里配置了同名服务时以用户为准（可指向远程或自定义启动方式）。
+    if own is not None and SERVER_NAME not in servers:
+        servers[SERVER_NAME] = own
     if not servers:
-        return McpToolHandle(error="MCP 已启用，但还没有配置任何服务（运行 `gaca mcp add` 添加）。")
+        return McpToolHandle(
+            error="MCP 已启用，但还没有配置任何服务（运行 `gaca mcp add` 添加）。"
+            if settings.mcp_enabled
+            else None
+        )
+    servers = _with_default_cwd(servers, state_dir)
     collector = _ConnectFailureCollector()
     try:
         # 多服务合成时 fastmcp 会对每个已连接后端打一条「Proxy detected connected client…」INFO，

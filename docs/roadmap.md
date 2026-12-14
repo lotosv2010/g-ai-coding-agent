@@ -10,6 +10,6 @@
 | P4 | 命令执行 | `runtime/` 四种执行器（`host` / `wsl` / `docker` / `lima`）、危险命令审批、`/sandbox`；Lima 实例生命周期与工作区同步仍待补 | 进行中（`docs/specs/010-command-execution.md`） |
 | P5 | VM MCP | `servers/vm.py` + `mcps/vm.py` | 待开始 |
 | P6 | 部署链路 | MySQL / FaaS MCP、`deploy/` 资产 | 待开始 |
-| P7 | RAG 与打磨 | 知识库工具、可观测性、文档 | 待开始 |
+| P7 | RAG 与打磨 | 知识库检索经本地 MCP 服务（`servers/rag.py`，工具 `kb_search` / `kb_list`，`/rag` 可试检索，`docs/specs/015-rag-mcp-service.md`）；可观测性、文档待开始 | 进行中 |
 
 项目要求见 `docs/requirements.md`。

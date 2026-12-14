@@ -22,6 +22,7 @@ from .defaults import (
     EXECUTE_TIMEOUT_SECONDS,
     LIMA_INSTANCE,
     LIMA_WORKDIR,
+    RAG_TIMEOUT_SECONDS,
 )
 from .models import CustomProvider, ProviderName
 from .paths import get_project_root
@@ -126,6 +127,58 @@ class Settings(BaseSettings):
             "第三方 MCP 服务表，结构同 Claude Desktop 的 mcpServers；"
             "在 `gaca init` 中添加，保存于 `~/.gaca/config.json`。"
         ),
+    )
+
+    rag_enabled: bool = Field(
+        default=False,
+        description=(
+            "是否启用知识库检索工具（GAI_RAG_ENABLED）；默认关闭，"
+            "未启用时不发任何请求，也不向模型暴露 kb_search / kb_list。"
+        ),
+    )
+    rag_api_key: SecretStr | None = Field(
+        default=None,
+        description="百炼 API Key（GAI_RAG_API_KEY），与 provider 凭证同样明文落盘、文件 0600。",
+    )
+    rag_workspace_id: str | None = Field(
+        default=None,
+        description="百炼业务空间 ID（GAI_RAG_WORKSPACE_ID），拼检索 endpoint 的子域。",
+    )
+    rag_agent_id: str | None = Field(
+        default=None,
+        description=(
+            "已发布的知识检索服务实例 ID（GAI_RAG_AGENT_ID，形如 aid-xxxxxxxxxxxxxxxx），"
+            "不是知识库 ID。"
+        ),
+    )
+    rag_knowledge_bases: dict[str, str] = Field(
+        default_factory=dict,
+        description="知识库别名 → pipeline_id（GAI_RAG_KNOWLEDGE_BASES，单行 JSON）。",
+    )
+    rag_category_id: str | None = Field(
+        default=None,
+        description=(
+            "百炼文档类目 ID（GAI_RAG_CATEGORY_ID）；`gaca kb upload` 上传与登记文档时使用，"
+            "检索链路不使用。"
+        ),
+    )
+    rag_access_key_id: str | None = Field(
+        default=None,
+        description=(
+            "百炼 OpenAPI 的 AccessKey ID（GAI_RAG_ACCESS_KEY_ID）；仅为上传文档、"
+            "重建索引等管理接口预留，检索链路不使用。"
+        ),
+    )
+    rag_access_key_secret: SecretStr | None = Field(
+        default=None,
+        description=(
+            "百炼 OpenAPI 的 AccessKey Secret（GAI_RAG_ACCESS_KEY_SECRET）；"
+            "同样明文落盘、文件 0600。"
+        ),
+    )
+    rag_timeout_seconds: int = Field(
+        default=RAG_TIMEOUT_SECONDS,
+        description="单次知识库检索的超时秒数（GAI_RAG_TIMEOUT_SECONDS）。",
     )
 
     executor: str = Field(

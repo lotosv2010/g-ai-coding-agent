@@ -98,6 +98,45 @@ pwsh -File scripts/setup-sandbox.ps1     # 初始化 Lima 沙盒（后续阶段�
 - GitHub 托管 MCP（`https://api.githubcopilot.com/mcp/`）返回 `401 unauthorized: token authentication failed`
   时先数 token 长度：fine-grained PAT 是 `github_pat_` + 22 + `_` + 59（约 93 字符），
   被截断的 token 也能通过配置校验，只有真连时才炸。客户端只表现为 `MCPError: Server returned an error response`。
+- `FastMCP.run()` 默认打印 banner，且 `log_server_banner()` 会调 `check_for_newer_version()` **发网络请求**；
+  stdio 服务端必须 `show_banner=False`（`servers/rag.py`）。
+- stdio 子进程的环境变量是「白名单 + 显式 `env`」（`get_default_environment() | server.env`），
+  `PATH` / `HOME` 会继承，自定义变量不会。`GAI_*` 必须在启动描述里显式透传，
+  否则子进程里的 `get_settings()` 只能看到配置文件，看不到父进程的 `GAI_*` 覆盖。
+- stdio 的 **stdout 就是 JSON-RPC 通道**：服务端任何 `print()` / Rich 输出都会污染协议，
+  表现为客户端 `MCPError: Connection closed` 或解析失败。服务端日志只能走 `logging`（默认 stderr）。
+- 多服务合成时 `MCPConfigTransport` 给工具名加 `{server}_` 前缀（`rag_kb_search`），单服务时不加。
+  提示词与文档不要硬编码工具名，改用「清单见 `/mcp`」这种指向。
+
+## 知识库（RAG）
+
+- 百炼「知识检索服务」的 HTTP 接口**没有 `top_k`**：TopK、相似度阈值、rerank、最大召回数量都在
+  控制台的检索服务里配。想在本地限制条数，只能拿到响应后截断 `nodes`。
+- `nodes[].metadata` 的字段随知识库类型变化：`doc_id / doc_name / title / hier_title / content` 相对稳定，
+  `doc_url`、`page_number` 等可能缺失，`_` 前缀（`_id`、`_knowledge_type`）是内部字段。
+  解析时只用 dict 的 `get`，不声明必填，也不把 `_` 字段引用给用户。
+- 错误不一定靠 HTTP 状态码：`success=false` / `status="ERROR"` 也可能带 200。必须显式检查 `success`，
+  并以 `code`（`InvalidApiKey`、`THROTTLING.pipelineQPSLimit`…）做分支。
+- 标准版知识库限流 **每 10 秒 10 次**（`429`）；模型一次回答可能连发多次 `kb_search`。
+- 知识库只在**华北2（北京）与新加坡**可用；endpoint 以 `{workspaceId}` 为子域，换地域要改
+  `RAG_BASE_URL_TEMPLATE`。
+- 接口要求传 `images` 时不能是空数组；纯文本检索**不要**带这个字段。
+
+## 知识库（百炼 OpenAPI / `gaca kb`）
+
+- 写侧接口用 SDK `alibabacloud-bailian20231229`，**不要手写 HTTP**：同一个字段在不同接口上大小写不一致，
+  `get_index_job_status` 序列化成 `pageSize`，`list_indices` 却是 `PageSize`。手写请求体必错其一。
+- 字段类型也不统一：`AddFileResponseBody.success` 是**字符串** `"true"`/`"false"`，其余响应是 `bool`。
+  判定失败要两种都兼容，只写 `success is False` 会漏掉 `"false"`。
+- `list_indices` 的 `page_number` / `page_size` 在生成模型里是 `str`，传 int 会被 SDK 报类型错。
+- `create_index` 的 `document_ids` 为空时**不发该字段**（传 `None`），发空数组服务端不接受。
+- `apply_file_upload_lease` 的 `size_in_bytes` 是字符串，`md_5` 是 32 位小写 MD5，不是 SHA。
+- 上传是两段式：先申请租约，再按租约返回的 `param.{url, method, headers}` **原样** PUT 字节，
+  最后 `add_file` 登记。PUT 地址是 OSS 预签名链接，不要额外拼签名参数。
+- `describe_file(workspace_id, file_id)` 与其余接口不同，**没有请求对象**，直接传 file_id。
+- `delete_index` 的响应**没有 `data`**，只校验 `code` / `success`，不要按其余接口那样取 `data.id`。
+- 管理接口走 AccessKey 签名（`bailian.cn-beijing.aliyuncs.com`），检索走 Bearer API Key，两套凭证互不用；
+  管理客户端**不受** `rag_enabled` 控制，开关关着也能用 `gaca kb`。
 
 ## Lima
 

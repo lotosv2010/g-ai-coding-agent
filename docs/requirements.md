@@ -65,12 +65,17 @@
 
 | 工具 | 对接系统 | 落点 |
 | --- | --- | --- |
-| RAG Tools | 阿里云百炼知识库 | `servers/rag.py` + `mcps/rag.py` |
+| RAG Tools | 阿里云百炼知识库（托管） | `servers/rag.py` + `mcps/rag.py`（只读 MCP 服务；客户端在 `rag/`，见 `docs/specs/015-rag-mcp-service.md`） |
 | VM Tools | 沙盒虚拟机的生命周期控制 | `servers/vm.py` + `mcps/vm.py` |
 | FaaS Tools | 后端服务（OpenFaaS）控制 | `servers/faas.py` + `mcps/faas.py` |
 | MySQL Tools | 数据库控制 | `servers/mysql.py` + `mcps/mysql.py` |
 
-每个自研 MCP 服务遵循「一个服务一个模块」的成对结构，Agent 侧只经 `mcps/` 访问，不 import 服务端实现。
+需要本地状态或独立鉴权的自研服务遵循「一个服务一个模块」的成对结构，Agent 侧只经 `mcps/` 访问，
+不 import 服务端实现。知识库检索同样走这套结构：服务端只读（`kb_search` / `kb_list`），
+业务实现在 `rag/`，由服务端与 CLI 共用（015）。
+
+知识库的**写侧**（上传文档、建索引、追加、删除）不进 Agent 工具面，只经 CLI 命令组 `gaca kb` 暴露，
+客户端在 `rag/bailian.py`（百炼 OpenAPI SDK，见 `docs/specs/014-bailian-knowledge-base-admin.md`）。
 
 ## Sandbox
 

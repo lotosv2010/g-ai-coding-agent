@@ -130,6 +130,8 @@ def list_command() -> None:
         enabled=bool(cfg.mcp_enabled),
         note=_project_override_note(),
     )
+    if cfg.rag_enabled and "rag" not in (cfg.mcp_servers or {}):
+        print_info("内置服务 rag 由 ragEnabled 自动接入，不在此表（`/mcp` 可看连接状态）。")
 
 
 @mcp_app.command("get", context_settings=HELP_OPTS)

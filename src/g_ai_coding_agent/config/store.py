@@ -15,8 +15,20 @@ from .paths import project_config_path, user_config_path
 ConfigScope = Literal["user", "project"]
 
 #: 用户粘贴的 MCP 配置是 camelCase（Claude Desktop / Cursor 习惯），模型字段是 snake_case；
-#: 只归一化顶层，`mcpServers` 内部的键保持 fastmcp 原样。
-_KEY_ALIASES: dict[str, str] = {"mcpServers": "mcp_servers", "mcpEnabled": "mcp_enabled"}
+#: 只归一化顶层，`mcpServers` 内部的键保持 fastmcp 原样。RAG 的键照同一先例兼容 camelCase。
+_KEY_ALIASES: dict[str, str] = {
+    "mcpServers": "mcp_servers",
+    "mcpEnabled": "mcp_enabled",
+    "ragEnabled": "rag_enabled",
+    "ragApiKey": "rag_api_key",
+    "ragWorkspaceId": "rag_workspace_id",
+    "ragAgentId": "rag_agent_id",
+    "ragKnowledgeBases": "rag_knowledge_bases",
+    "ragCategoryId": "rag_category_id",
+    "ragAccessKeyId": "rag_access_key_id",
+    "ragAccessKeySecret": "rag_access_key_secret",
+    "ragTimeoutSeconds": "rag_timeout_seconds",
+}
 
 #: 判断「是否已配置」时，各 provider 对应的凭证字段。
 _PROVIDER_KEY_FIELDS: dict[str, str] = {

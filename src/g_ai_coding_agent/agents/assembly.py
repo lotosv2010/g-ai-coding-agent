@@ -95,20 +95,30 @@ _MCP_SECTION = """
   它们运行在独立的 MCP 进程或远程服务里，操作不落工作区；
   返回的文件路径、截图位置等照实引用，不要自行改写。"""
 
+_RAG_SECTION = """
+- 另有企业知识库检索工具（清单见 `/mcp`，`/rag` 可查看配置）：一个查文档原文，一个列出可用知识库。
+  涉及公司规范、内部文档、产品资料时先检索再回答，不要凭印象作答；
+  引用时标出文档名与章节。检索不到就说明没有命中，不要编造内容；
+  结果里 `_` 前缀的字段是内部字段，不要引用。"""
+
 #: 未启用执行时的提示词（`GAI_EXECUTOR=off` 或装配了自定义后端）。
 DEFAULT_SYSTEM_PROMPT = _BASE_SYSTEM_PROMPT.format(execution=_NO_EXECUTION)
 
 
-def _system_prompt(workdir: str | None, *, mcp: bool = False) -> str:
+def _system_prompt(workdir: str | None, *, mcp: bool = False, rag: bool = False) -> str:
     """启用执行时把命令工作目录与 shell 约定写进提示；否则退回纯文件模式的说明。
 
-    MCP 段在 `format()` 之后拼接，避免用户文案里的 `{` 被当成模板占位符。
+    MCP 与知识库两段在 `format()` 之后拼接，避免用户文案里的 `{` 被当成模板占位符。
     """
     if workdir is None:
         prompt = DEFAULT_SYSTEM_PROMPT
     else:
         prompt = _BASE_SYSTEM_PROMPT.format(execution=_EXECUTION_SECTION.format(workdir=workdir))
-    return f"{prompt}{_MCP_SECTION}" if mcp else prompt
+    if mcp:
+        prompt += _MCP_SECTION
+    if rag:
+        prompt += _RAG_SECTION
+    return prompt
 
 
 #: 全局身份与语气只由用户维护；精确到文件名，不能用通配符（会误伤目录删除）。
@@ -256,7 +266,7 @@ def build_agent(
 
     记忆与命令执行仅在默认 `backend=None` 时启用：显式传入的后端不一定有记忆路由，
     也不保证能执行命令。`/model` 重建 agent 时沿用同一个 `paths` 与 `sandbox`，
-    避免重复探测 wsl / docker。MCP 工具独立于后端，总是并入。
+    避免重复探测 wsl / docker。MCP 工具（含内置知识库服务）独立于后端，总是并入。
 
     `ProviderConfigError` 原样上抛，供 CLI 提示「运行 `gaca init`」。
     """
@@ -305,8 +315,11 @@ def build_agent(
             )
             workdir = executor.workdir
 
+    # 知识库工具经内置 MCP 服务 rag 提供，与后端无关，`/model` 重建时自动带上；未启用时为空表。
     all_tools = [*tools, *(mcp_tools or ())]
-    system_prompt = _system_prompt(workdir, mcp=bool(mcp_tools))
+    system_prompt = _system_prompt(
+        workdir, mcp=bool(mcp_tools), rag=settings.rag_enabled
+    )
 
     try:
         agent = create_deep_agent(

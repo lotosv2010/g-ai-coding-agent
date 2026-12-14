@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any, cast
 
@@ -30,6 +31,8 @@ from g_ai_coding_agent.config import RuntimePaths, Settings, get_settings
 from g_ai_coding_agent.config.defaults import DEFAULT_APPROVAL
 from g_ai_coding_agent.llm import ProviderConfigError, available_models
 from g_ai_coding_agent.mcps import McpToolHandle, load_mcp_tools
+from g_ai_coding_agent.mcps.rag import SERVER_NAME as RAG_SERVER_NAME
+from g_ai_coding_agent.rag import RagConfigError, RagError, build_rag_client
 
 from .approval import review
 from .commands import COMMANDS, HELP_TEXT, CommandSpec, parse_command
@@ -53,6 +56,8 @@ from .render import (
     print_mcp_status,
     print_memory_status,
     print_models,
+    print_rag_result,
+    print_rag_status,
     print_sandbox_status,
     print_session_banner,
     print_session_persist_hint,
@@ -97,7 +102,9 @@ async def run_repl(
             hint_init = False
             try:
                 # 首次启用要拉起 MCP 进程（如 npx 下载浏览器），放在 spinner 期间；失败只降级成「无工具」。
-                mcp = await load_mcp_tools(settings, state_dir=paths.state_dir)
+                mcp = await load_mcp_tools(
+                    settings, state_dir=paths.state_dir, project_root=paths.project_root
+                )
                 bundle = build_agent(
                     model_name,
                     checkpointer=ckpt.saver,
@@ -359,11 +366,44 @@ class _Session:
 
     def _show_mcp(self) -> None:
         """`/mcp`：MCP 开关、各服务与其工具、连接状态。"""
-        print_mcp_status(
-            self.mcp,
-            servers=self.settings.mcp_servers or {},
-            enabled=self.settings.mcp_enabled,
-        )
+        # 内置 rag 服务独立于总开关：只开知识库时也要能看到它是启用状态。
+        enabled = self.settings.mcp_enabled or self.settings.rag_enabled
+        if enabled:
+            # 总开关关着时第三方服务不会启动，不能列出来显示成「无工具」。
+            servers = dict(self.settings.mcp_servers or {}) if self.settings.mcp_enabled else {}
+            if self.settings.rag_enabled:
+                servers.setdefault(RAG_SERVER_NAME, {})
+            for name in self.mcp.servers:
+                servers.setdefault(name, {})
+        else:
+            # 全关时仍列出已配置项，让用户知道启用后有哪些服务。
+            servers = dict(self.settings.mcp_servers or {})
+        print_mcp_status(self.mcp, servers=servers, enabled=enabled)
+
+    async def _show_rag(self, argument: str | None) -> None:
+        """`/rag`：不带参数看配置；带问题时用纯客户端试检索，不经 Agent 图。"""
+        try:
+            client = build_rag_client(self.settings)
+        except RagConfigError as exc:
+            print_rag_status(None, enabled=True, problem=str(exc))
+            return
+
+        if not argument:
+            print_rag_status(client, enabled=self.settings.rag_enabled)
+            return
+        if client is None:
+            print_rag_status(None, enabled=False)
+            return
+
+        self.spinner.start("Searching knowledge base…")
+        try:
+            result = await asyncio.to_thread(client.search, argument)
+        except RagError as exc:
+            self.spinner.stop()
+            print_error(str(exc))
+            return
+        self.spinner.stop()
+        print_rag_result(result)
 
     # ---------- 主循环 ----------
 
@@ -418,6 +458,9 @@ class _Session:
             return True
         if command.kind == "mcp":
             self._show_mcp()
+            return True
+        if command.kind == "rag":
+            await self._show_rag(command.argument)
             return True
         if command.kind == "model":
             await self.switch_model(command.argument)

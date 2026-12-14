@@ -17,6 +17,8 @@ dependencies = [
   "typer>=0.15,<1",
   "rich>=13.9,<15",
   "fastmcp>=4.2.7",
+  "httpx>=0.28,<0.30",
+  "alibabacloud-bailian20231229==1.8.2",
 ]
 
 [project.scripts]

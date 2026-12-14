@@ -6,6 +6,7 @@
 - `gaca -w <目录>`：把该目录作为工作区（默认就是启动目录）
 - `gaca --trace`：逐步打印智能体的工作过程（步骤、工具调用与结果）
 - `gaca mcp`：管理第三方 MCP 服务（add / list / get / remove / help）
+- `gaca kb`：管理百炼知识库（list / status / upload / create / add / rm-doc / rm）
 - `gaca version`：打印版本号
 """
 
@@ -28,6 +29,7 @@ from g_ai_coding_agent.config import (
     set_project_root,
 )
 
+from .kb import kb_app
 from .mcp import mcp_app
 from .render import Spinner, package_version, print_error
 from .wizard import run_wizard
@@ -184,6 +186,7 @@ def init_command(
 
 
 app.add_typer(mcp_app, name="mcp")
+app.add_typer(kb_app, name="kb")
 
 
 @app.command(context_settings=HELP_OPTS)

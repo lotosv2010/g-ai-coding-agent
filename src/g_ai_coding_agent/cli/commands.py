@@ -7,7 +7,17 @@ from typing import Literal
 
 #: `none` 表示不是斜杠命令；`unknown` 表示斜杠命令但未识别。
 CommandKind = Literal[
-    "help", "exit", "model", "new", "resume", "memory", "sandbox", "mcp", "unknown", "none"
+    "help",
+    "exit",
+    "model",
+    "new",
+    "resume",
+    "memory",
+    "sandbox",
+    "mcp",
+    "rag",
+    "unknown",
+    "none",
 ]
 
 
@@ -37,6 +47,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec("/memory", "/memory", "查看长期记忆占用与预算"),
     CommandSpec("/sandbox", "/sandbox", "查看命令执行环境与审批模式"),
     CommandSpec("/mcp", "/mcp", "查看 MCP 服务与工具"),
+    CommandSpec("/rag", "/rag [问题]", "查看知识库配置或试检索"),
     CommandSpec("/help", "/help", "显示本帮助"),
     CommandSpec("/exit", "/exit", "退出（/quit 同效）"),
 )
@@ -51,6 +62,7 @@ def parse_command(line: str) -> Command:
     - `/model` → `model`（无参数时 `argument` 为 None）
     - `/new` → `new`，`/resume` → `resume`，`/memory` → `memory`
     - `/sandbox` → `sandbox`，`/mcp` → `mcp`
+    - `/rag` → `rag`（带问题时 `argument` 为问题文本）
     - 其他 `/xxx` → `unknown`，`raw` 保留原输入
     """
     text = line.strip()
@@ -77,6 +89,8 @@ def parse_command(line: str) -> Command:
         return Command("sandbox", raw=text)
     if normalized == "mcp":
         return Command("mcp", raw=text)
+    if normalized == "rag":
+        return Command("rag", argument=argument, raw=text)
     return Command("unknown", raw=text)
 
 

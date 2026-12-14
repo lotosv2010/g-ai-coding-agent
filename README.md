@@ -21,13 +21,14 @@ src/g_ai_coding_agent/
 ├── runtime/       沙盒运行时（Lima 命令封装）
 ├── tools/         单体工具函数
 ├── toolkits/      预留：自定义工具集（当前为空）
+├── rag/           百炼知识库共享库（检索 + 管理客户端）
 ├── mcps/          MCP 客户端（Agent 侧）
-├── servers/       MCP 服务端（独立进程）
+├── servers/       MCP 服务端（独立进程，当前有 rag）
 ├── agents/        智能体装配（create_deep_agent）
 └── cli/           命令行入口
 ```
 
-其中 `toolkits/` 与 `servers/` 目前为空占位，尚未有实现。
+其中 `toolkits/` 目前为空占位，尚未有实现。
 
 其余目录：
 

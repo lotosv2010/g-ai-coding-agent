@@ -80,6 +80,38 @@ class GacaConfig(BaseModel):
         default=None,
         description="第三方 MCP 服务表；结构同 Claude Desktop 的 mcpServers。",
     )
+
+    rag_enabled: bool | None = Field(
+        default=None,
+        description="是否启用知识库检索工具；None 表示未设置，回落默认关闭。",
+    )
+    rag_api_key: str | None = Field(
+        default=None,
+        description="百炼 API Key（明文落盘，文件权限 0600）。",
+    )
+    rag_workspace_id: str | None = Field(
+        default=None, description="百炼业务空间 ID，拼检索 endpoint 的子域。"
+    )
+    rag_agent_id: str | None = Field(
+        default=None, description="已发布的知识检索服务实例 ID（aid-…）。"
+    )
+    rag_knowledge_bases: dict[str, str] | None = Field(
+        default=None, description="知识库别名 → pipeline_id。"
+    )
+    rag_category_id: str | None = Field(
+        default=None, description="百炼文档类目 ID；上传文档、登记文档时需要。"
+    )
+    rag_access_key_id: str | None = Field(
+        default=None,
+        description="百炼 OpenAPI AccessKey ID；仅上传文档、重建索引等管理接口使用。",
+    )
+    rag_access_key_secret: str | None = Field(
+        default=None,
+        description="百炼 OpenAPI AccessKey Secret（明文落盘，文件权限 0600）。",
+    )
+    rag_timeout_seconds: int | None = Field(
+        default=None, description="单次知识库检索的超时秒数。"
+    )
     debug: bool | None = Field(
         default=None,
         description="调试模式：langgraph 打印每步原始 updates/values；None 表示未设置。",

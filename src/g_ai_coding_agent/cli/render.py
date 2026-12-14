@@ -25,6 +25,7 @@ from .terminal import can_encode
 if TYPE_CHECKING:
     from g_ai_coding_agent.agents import ExecutorStatus, MemoryStatus
     from g_ai_coding_agent.mcps import McpToolHandle
+    from g_ai_coding_agent.rag import RagClient, RagResult
 
 #: 主输出（stdout）；提示语也用同一个 Console，保证顺序。
 console = Console()
@@ -735,6 +736,80 @@ def print_mcp_status(
         if tools:
             console.print(Text("    " + " · ".join(tools), style="dim"))
     console.print(Text(f"共 {len(handle.tools)} 个工具", style="dim"))
+
+
+def print_rag_status(
+    client: RagClient | None,
+    *,
+    enabled: bool,
+    problem: str | None = None,
+) -> None:
+    """`/rag`：知识库开关、业务空间、检索服务与别名表；不发网络请求。"""
+    if not enabled:
+        console.print(
+            Text.assemble(
+                (f"{ICON_STEP} ", "bold cyan"), ("知识库", "bold"), (" · 未启用", "yellow")
+            )
+        )
+        console.print(
+            Text(
+                "启用：配置文件写入 ragEnabled / ragApiKey / ragWorkspaceId / ragAgentId，"
+                "或设同名 GAI_RAG_* 环境变量。",
+                style="dim",
+            )
+        )
+        return
+
+    if client is None:
+        console.print(
+            Text.assemble(
+                (f"{ICON_FAIL} ", "bold red"), ("知识库", "bold"), (" · 配置不完整", "yellow")
+            )
+        )
+        if problem:
+            console.print(Text(problem, style="dim"))
+        console.print(
+            Text(
+                "需要：rag_api_key、rag_workspace_id、rag_agent_id"
+                "（检索服务实例 ID，形如 aid-…，不是知识库 ID）。",
+                style="dim",
+            )
+        )
+        return
+
+    console.print(
+        Text.assemble(
+            (f"{ICON_EXEC} ", "bold cyan"), ("知识库", "bold"), (" · 已启用", "cyan")
+        )
+    )
+    console.print(Text(f"业务空间：{client.workspace_id}", style="dim"))
+    console.print(Text(f"检索服务：{client.agent_id}", style="dim"))
+    console.print(Text(f"endpoint：{client.endpoint}", style="dim"))
+    console.print(Text(f"超时：{client.timeout}s", style="dim"))
+
+    if not client.knowledge_bases:
+        console.print(
+            Text(
+                "知识库别名：未配置（kb_search 留空 knowledge_base 时检索该服务绑定的全部知识库）",
+                style="dim",
+            )
+        )
+    else:
+        table = Table(box=None, padding=(0, 2))
+        table.add_column("别名", style="cyan", no_wrap=True)
+        table.add_column("pipeline_id")
+        for alias, pipeline_id in client.knowledge_bases.items():
+            table.add_row(alias, pipeline_id)
+        console.print(table)
+    console.print(Text("MCP：工具经本地 MCP 服务 rag 提供（每会话一个子进程）", style="dim"))
+    console.print(Text("试检索：/rag <问题>", style="dim"))
+
+
+def print_rag_result(result: RagResult) -> None:
+    """`/rag <问题>`：按与 `kb_search` 完全相同的格式打印命中片段。"""
+    from g_ai_coding_agent.rag import format_rag_result
+
+    console.print(Text(format_rag_result(result)))
 
 
 def format_local_time(iso_utc: str) -> str:

@@ -11,7 +11,7 @@
 | VM | `servers/vm.py` | `mcps/vm.py` | P0 |
 | MySQL | `servers/mysql.py` | `mcps/mysql.py` | P1 |
 | FaaS | `servers/faas.py` | `mcps/faas.py` | P2 |
-| RAG | `servers/rag.py` | `mcps/rag.py` | P3 |
+| RAG | `servers/rag.py` | `mcps/rag.py`（只给启动描述，连接走通用 `mcps/client.py`） | 已完成（`docs/specs/013-rag-knowledge-base.md`、`docs/specs/015-rag-mcp-service.md`） |
 
 ## 待补充
 

@@ -7,6 +7,7 @@ config ← llm / runtime ← tools / toolkits / mcps ← agents ← cli
 ```
 
 `servers` 是独立进程，Agent 侧只能通过 `mcps` 访问，不得 import 服务端实现。
+`rag/` 是百炼知识库共享业务库，只依赖 `config`，被 `servers/rag.py` 与 `cli/` 复用。
 
 ## 命名
 

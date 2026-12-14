@@ -57,13 +57,19 @@ PROVIDER_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_.-]*$")
 #: 手动输入模型时的分隔符：半角/全角逗号、顿号、空白。
 MODEL_NAME_SEPARATOR = re.compile(r"[,，、\s]+")
 
+#: 知识库别名的分隔符，与模型名同一习惯。
+RAG_ALIAS_SEPARATOR = MODEL_NAME_SEPARATOR
+
+#: 选填项里表示「清空已保存值」的输入。
+CLEAR_VALUE = "-"
+
 #: 支持自定义地址的 provider；anthropic 固定官方地址。
 BASE_URL_PROVIDERS = {"openai", "deepseek"}
 
 DEFAULT_BASE_URL = {"deepseek": DEEPSEEK_BASE_URL}
 
 #: 编辑模式菜单项（固定顺序）。
-_EDIT_FIELDS = ("provider", "base_url", "api_key", "model", "debug", "mcp")
+_EDIT_FIELDS = ("provider", "base_url", "api_key", "model", "debug", "mcp", "rag")
 
 _EDIT_DONE = "done"
 _EDIT_RESET = "reset"
@@ -276,9 +282,9 @@ def _apply_provider(cfg: GacaConfig, provider: ProviderName) -> GacaConfig:
 
 
 def _full_flow(existing: GacaConfig) -> GacaConfig:
-    """完整向导：模型源 → 地址 → 凭证 → 模型；MCP 服务改由 `gaca mcp` 管理。"""
+    """完整向导：模型源 → 地址 → 凭证 → 模型 → MCP 开关 → 知识库。"""
     cfg = _apply_provider(existing, _choose_provider(existing.provider))
-    return _edit_mcp(cfg)
+    return _edit_rag(_edit_mcp(cfg))
 
 
 def _mask_key(key: str | None) -> str:
@@ -307,6 +313,11 @@ def _edit_menu(cfg: GacaConfig) -> list[Choice]:
         Choice(
             f"MCP 工具：{'开' if cfg.mcp_enabled else '关'} · {len(cfg.mcp_servers or {})} 个服务",
             "第三方 MCP 服务的开关；增删改用 gaca mcp 命令",
+        ),
+        Choice(
+            f"知识库：{'开' if cfg.rag_enabled else '关'} · "
+            f"{len(cfg.rag_knowledge_bases or {})} 个别名",
+            "百炼托管知识库检索（kb_search / kb_list），在这里填检索凭证",
         ),
         Choice("完成并保存", "写入配置文件"),
         Choice("重新配置全部", "丢弃当前值，从零开始"),
@@ -360,6 +371,101 @@ def _edit_mcp(cfg: GacaConfig) -> GacaConfig:
     return with_mcp_servers(cfg, dict(cfg.mcp_servers), enable=enabled)
 
 
+def _ask_required(label: str, current: str | None) -> str:
+    """普通必填项：默认值显示在输入框里，回车沿用。"""
+    while True:
+        answer = (Prompt.ask(label, default=current or None) or "").strip() or (current or "")
+        if answer:
+            return answer
+        print_error(f"{label}不能为空，请重新输入。")
+
+
+def _ask_secret(label: str, current: str | None) -> str:
+    """密钥类必填项：不回显、不用默认值，回车沿用已保存的值。"""
+    prompt = f"{label}（回车沿用已保存的值）" if current else f"{label}（必填）"
+    while True:
+        answer = (Prompt.ask(prompt, password=True) or "").strip() or (current or "")
+        if answer:
+            return answer
+        print_error(f"{label}不能为空，请重新输入。")
+
+
+def _ask_optional(label: str, current: str | None, *, secret: bool = False) -> str | None:
+    """选填项：回车沿用已保存的值，输入 `-` 清空。"""
+    prompt = f"{label}（选填，回车沿用，输入 {CLEAR_VALUE} 清空）"
+    answer = (Prompt.ask(prompt, password=secret) or "").strip()
+    if answer == CLEAR_VALUE:
+        return None
+    return answer or current
+
+
+def _parse_rag_aliases(text: str) -> dict[str, str] | None:
+    """把 `别名=pipeline_id` 串成字典；格式不对返回 `None`，由调用方重问。"""
+    pairs: dict[str, str] = {}
+    for item in RAG_ALIAS_SEPARATOR.split(text):
+        if not item:
+            continue
+        alias, sep, pipeline_id = item.partition("=")
+        alias, pipeline_id = alias.strip(), pipeline_id.strip()
+        if not sep or not alias or not pipeline_id:
+            return None
+        pairs[alias] = pipeline_id
+    return pairs
+
+
+def _ask_rag_aliases(current: dict[str, str]) -> dict[str, str]:
+    """知识库别名表；留空保持原值，`-` 清空。"""
+    hint = "、".join(f"{alias}={pipeline_id}" for alias, pipeline_id in current.items())
+    label = "知识库别名（`别名=知识库ID`，多个用逗号分隔）"
+    if hint:
+        label += f"，当前：{hint}"
+    while True:
+        answer = Prompt.ask(f"{label}；回车沿用，输入 {CLEAR_VALUE} 清空", default=None)
+        answer = (answer or "").strip()
+        if not answer:
+            return current
+        if answer == CLEAR_VALUE:
+            return {}
+        parsed = _parse_rag_aliases(answer)
+        if parsed is not None:
+            return parsed
+        print_error("格式应为 `别名=知识库ID`，多个用逗号分隔，请重新输入。")
+
+
+def _edit_rag(cfg: GacaConfig) -> GacaConfig:
+    """知识库：开关 + 检索凭证；关掉时保留已填的值，方便下次直接开启。"""
+    console.print()
+    enabled = Confirm.ask("启用企业知识库检索（百炼 RAG）？", default=bool(cfg.rag_enabled))
+    data = cfg.model_dump(exclude_none=True)
+    data["rag_enabled"] = enabled
+    if not enabled:
+        return GacaConfig.model_validate(data)
+
+    print_info(
+        "检索服务 ID 在百炼控制台「知识库 → 检索服务」里，形如 aid-xxxxxxxxxxxxxxxx，"
+        "不是知识库 ID。"
+    )
+    data["rag_api_key"] = _ask_secret("百炼 API Key", cfg.rag_api_key)
+    data["rag_workspace_id"] = _ask_required("业务空间 ID", cfg.rag_workspace_id)
+    data["rag_agent_id"] = _ask_required("知识检索服务 ID（aid-…）", cfg.rag_agent_id)
+    data["rag_knowledge_bases"] = _ask_rag_aliases(dict(cfg.rag_knowledge_bases or {}))
+    data["rag_access_key_id"] = _ask_optional(
+        "百炼 OpenAPI AccessKey ID（上传文档/重建索引才需要，检索不用）",
+        cfg.rag_access_key_id,
+    )
+    data["rag_access_key_secret"] = _ask_optional(
+        "百炼 OpenAPI AccessKey Secret",
+        cfg.rag_access_key_secret,
+        secret=True,
+    )
+    data["rag_category_id"] = _ask_optional(
+        "文档类目 ID（上传文档用，检索不用）",
+        cfg.rag_category_id,
+    )
+    print_info("检索工具经本地 MCP 服务 rag 提供：每个会话会拉起一个 Python 子进程。")
+    return GacaConfig.model_validate(data)
+
+
 def _edit_flow(existing: GacaConfig) -> GacaConfig | None:
     """编辑菜单：每次只改一项，改完回到菜单，直到「完成并保存」。"""
     cfg = existing
@@ -387,6 +493,8 @@ def _edit_flow(existing: GacaConfig) -> GacaConfig | None:
             cfg = _edit_debug(cfg)
         elif action == "mcp":
             cfg = _edit_mcp(cfg)
+        elif action == "rag":
+            cfg = _edit_rag(cfg)
 
 
 def _preview(cfg: GacaConfig) -> None:
@@ -408,6 +516,10 @@ def _preview(cfg: GacaConfig) -> None:
     console.print(f"  调试模式  {'开' if cfg.debug else '关'}")
     console.print(
         f"  MCP 工具  {'开' if cfg.mcp_enabled else '关'} · {len(cfg.mcp_servers or {})} 个服务"
+    )
+    console.print(
+        f"  知识库    {'开' if cfg.rag_enabled else '关'} · "
+        f"{cfg.rag_workspace_id or '未配置业务空间'}"
     )
 
 
