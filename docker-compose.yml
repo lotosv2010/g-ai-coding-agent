@@ -1,9 +1,66 @@
-# 沙盒基础设施编排占位。
-# 本轮不启用任何服务；后续按 docs/specs/002-sandbox-lima.md 分阶段填入。
+# gaca 自身的容器化运行入口：CLI 装进镜像，挂宿主工作区跑。
 #
-# 规划中的服务：
-#   nginx   —— 反向代理 + 静态资源
-#   mysql   —— 业务数据库（init 脚本见 deploy/mysql/init/）
-#   openfaas —— FaaS 网关（部署阶段启用）
+# 与「docker 执行器」是两件不同的事，别混：
+#   - 本文件：gaca 这个进程跑在容器里
+#   - GAI_EXECUTOR=docker：gaca 把用户命令跑进另一个一次性容器（`runtime/docker.py`）
+#
+# 用法：
+#   docker compose run --rm gaca              # 交互式 REPL
+#   docker compose run --rm gaca --version    # 单条命令
+#   docker compose run --rm gaca -w /workspace
+#   WORKSPACE=/path/to/project docker compose run --rm gaca
 
-services: {}
+services:
+  gaca:
+    build: .
+    image: gaca:dev
+    # REPL 靠 isatty() 判断能否接管按键（方向键、`/` 菜单、命令补全）；
+    # stdin_open 与 tty 缺一个都会退化成普通 input。
+    stdin_open: true
+    tty: true
+    working_dir: /workspace
+    environment:
+      # 命令在 gaca 容器内执行。要改用 docker 执行器见文末 gaca-docker-exec。
+      GAI_EXECUTOR: host
+      # 会话库、记忆、日志、artifacts 都落在它下面。
+      GAI_STATE_DIR: /home/agent/.gaca
+    # API Key 只从运行时注入，绝不 COPY 进镜像；.env 已被 .gitignore 忽略，
+    # 没有该文件时 required: false 让命令照常启动（缺凭证由 `gaca init` 提示）。
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      # 工作区：宿主真实目录，直接读写用户项目。
+      - ${WORKSPACE:-.}:/workspace
+      # 不挂这个命名卷，每次 run 都会丢会话库、记忆与日志。
+      - gaca-state:/home/agent/.gaca
+
+  # 可选档：让容器里的 gaca 再用 docker 执行器（Docker-out-of-Docker）。
+  # 代价是挂 docker.sock ≈ 把宿主 root 交给容器，所以不并进默认服务。
+  # 注意两处硬约束：
+  #   1. 镜像必须以 WITH_DOCKER_CLI=true 构建（下面 build.args 已给）；
+  #   2. 工作区必须「同一绝对路径」挂载：宿主 daemon 解析的是宿主路径，
+  #      容器内路径传过去会报 "no such file or directory"。
+  gaca-docker-exec:
+    profiles: [docker-exec]
+    build:
+      context: .
+      args:
+        WITH_DOCKER_CLI: "true"
+    image: gaca:docker-exec
+    stdin_open: true
+    tty: true
+    working_dir: ${WORKSPACE:-.}
+    environment:
+      GAI_EXECUTOR: docker
+      GAI_STATE_DIR: /home/agent/.gaca
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${WORKSPACE:-.}:${WORKSPACE:-.}
+      - gaca-state:/home/agent/.gaca
+
+volumes:
+  gaca-state:
