@@ -1,4 +1,4 @@
-"""命令执行环境：`host` / `wsl` / `docker` / `lima` 四种可插拔执行器。
+"""命令执行环境：`host` / `docker` 两种可插拔执行器。
 
 对外只需 `resolve_executor(settings, paths)` 与 `is_dangerous` / `requires_approval`；
 具体实现见各子模块。本包只依赖 `config`，不 import `deepagents`。

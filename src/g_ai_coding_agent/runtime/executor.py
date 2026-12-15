@@ -1,11 +1,11 @@
 """命令执行器：把「在工作区里跑一条 shell 命令」抽象成可插拔的实现。
 
-四种环境（`host` / `wsl` / `docker` / `lima`）只共享这一个接口，
-`agents/sandbox.py` 的 `SandboxExecBackend` 只认 `Executor`，不关心具体跑在哪。
+两种环境（`host` / `docker`）只共享这一个接口，`agents/exec_backend.py` 的
+`CommandExecBackend` 只认 `Executor`，不关心具体跑在哪。
 自动探测与容错都在 `resolve_executor()`：环境缺失时返回 `executor=None` 并把原因写进
 `status.detail`，启动不因缺依赖中断。
 
-本包只依赖 `config`，**不 import `deepagents`**。规格见 `docs/specs/010-command-execution.md`。
+本包只依赖 `config`，**不 import `deepagents`**。
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ CREATE_NEW_PROCESS_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x000
 
 @dataclass(frozen=True, slots=True)
 class ExecResult:
-    """一次命令执行的原始结果；截断由上层（沙盒后端）决定。"""
+    """一次命令执行的原始结果；截断由上层（执行工具）决定。"""
 
     output: str
     exit_code: int
@@ -53,7 +53,7 @@ class ExecResult:
 
 @dataclass(frozen=True, slots=True)
 class ExecutorStatus:
-    """执行器状态，供 `/sandbox` 与 banner 展示。`kind` 是请求的环境名。"""
+    """执行器状态，供 `/exec` 与 banner 展示。`kind` 是请求的环境名。"""
 
     kind: str
     workdir: str
@@ -235,13 +235,11 @@ def resolve_executor(settings: Any, paths: Any) -> ResolvedExecutor:
     """按 `GAI_EXECUTOR` 解析执行器；环境缺失时降级为 `off` 并把原因写进 `status.detail`。
 
     - `off`：不启用执行，`execute` 工具不出现；
-    - `auto`：三平台统一选 `host`（WSL 里常缺 node/npm，且 `/mnt` 上装依赖慢）；
-    - 显式 `wsl` / `docker` / `lima`：只做可用性检查，失败不抛异常。
+    - `auto`：三平台统一选 `host`（宿主机执行最省事，且工作区就是真实目录）；
+    - 显式 `host` / `docker`：只做可用性检查，失败不抛异常。
     """
     from . import docker as docker_mod
     from . import host as host_mod
-    from . import lima as lima_mod
-    from . import wsl as wsl_mod
 
     choice = str(getattr(settings, "executor", "auto") or "auto").strip().lower()
     if choice in {"off", "none"}:
@@ -253,15 +251,11 @@ def resolve_executor(settings: Any, paths: Any) -> ResolvedExecutor:
     if choice == "host":
         executor = host_mod.HostExecutor(workdir=str(workspace))
         return ResolvedExecutor(executor, ExecutorStatus("host", executor.workdir, _host_detail()))
-    if choice == "wsl":
-        return _resolve_wsl(wsl_mod, settings, workspace)
     if choice == "docker":
         return _resolve_docker(docker_mod, settings, workspace)
-    if choice == "lima":
-        return _resolve_lima(lima_mod, settings)
     return ResolvedExecutor(
         None,
-        ExecutorStatus(choice, "", f"未知执行器：{choice}（可选 auto/host/wsl/docker/lima/off）"),
+        ExecutorStatus(choice, "", f"未知执行器：{choice}（可选 auto/host/docker/off）"),
     )
 
 
@@ -285,22 +279,6 @@ def _host_detail() -> str:
     return "；".join(parts)
 
 
-def _resolve_wsl(wsl_mod: Any, settings: Any, workspace: Path) -> ResolvedExecutor:
-    import shutil
-
-    if sys.platform != "win32":
-        return ResolvedExecutor(None, ExecutorStatus("wsl", "", "wsl 执行器仅在 Windows 上可用"))
-    if not (shutil.which("wsl") or shutil.which("wsl.exe")):
-        return ResolvedExecutor(None, ExecutorStatus("wsl", "", "未找到 wsl.exe"))
-    try:
-        workdir = wsl_mod.map_workspace(workspace, distro=settings.wsl_distro)
-    except (ValueError, OSError) as exc:
-        return ResolvedExecutor(None, ExecutorStatus("wsl", "", f"无法映射工作区路径：{exc}"))
-    executor = wsl_mod.WslExecutor(workdir=workdir, distro=settings.wsl_distro)
-    distro = settings.wsl_distro or "默认发行版"
-    return ResolvedExecutor(executor, ExecutorStatus("wsl", workdir, f"发行版：{distro}"))
-
-
 def _resolve_docker(docker_mod: Any, settings: Any, workspace: Path) -> ResolvedExecutor:
     import shutil
 
@@ -314,17 +292,3 @@ def _resolve_docker(docker_mod: Any, settings: Any, workspace: Path) -> Resolved
     executor = docker_mod.DockerExecutor(host_workdir=str(workspace), image=settings.docker_image)
     detail = f"镜像：{settings.docker_image}；每次执行都是新容器"
     return ResolvedExecutor(executor, ExecutorStatus("docker", executor.workdir, detail))
-
-
-def _resolve_lima(lima_mod: Any, settings: Any) -> ResolvedExecutor:
-    import shutil
-
-    if not shutil.which("limactl"):
-        return ResolvedExecutor(None, ExecutorStatus("lima", "", "未找到 limactl"))
-    workdir = settings.lima_workdir or lima_mod.DEFAULT_WORKDIR
-    executor = lima_mod.LimaExecutor(workdir=workdir, instance=settings.lima_instance)
-    detail = (
-        f"实例：{settings.lima_instance}；"
-        "lima 模式下实例内文件与宿主机工作区不同步，产物不会出现在 workspace/"
-    )
-    return ResolvedExecutor(executor, ExecutorStatus("lima", workdir, detail))

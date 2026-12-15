@@ -20,8 +20,6 @@ __all__ = [
     "DEFAULT_APPROVAL",
     "DOCKER_IMAGE",
     "EXECUTE_TIMEOUT_SECONDS",
-    "LIMA_INSTANCE",
-    "LIMA_WORKDIR",
     "RAG_BASE_URL_TEMPLATE",
     "RAG_MAX_OUTPUT_CHARS",
     "RAG_TIMEOUT_SECONDS",
@@ -32,12 +30,6 @@ DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1"
 
 #: docker 执行器的默认镜像（自带 node / npm）。
 DOCKER_IMAGE = "node:22-bookworm"
-
-#: lima 执行器的默认实例名。
-LIMA_INSTANCE = "gaca-sandbox"
-
-#: lima 实例内的默认工作目录。
-LIMA_WORKDIR = "/home/agent/workspace"
 
 #: 单条命令的默认超时秒数。
 EXECUTE_TIMEOUT_SECONDS = 120

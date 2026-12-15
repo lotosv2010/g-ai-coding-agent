@@ -20,8 +20,6 @@ from .defaults import (
     DEFAULT_APPROVAL,
     DOCKER_IMAGE,
     EXECUTE_TIMEOUT_SECONDS,
-    LIMA_INSTANCE,
-    LIMA_WORKDIR,
     RAG_TIMEOUT_SECONDS,
 )
 from .models import CustomProvider, ProviderName
@@ -183,7 +181,7 @@ class Settings(BaseSettings):
 
     executor: str = Field(
         default="auto",
-        description="命令执行环境：auto / host / wsl / docker / lima / off（GAI_EXECUTOR）。",
+        description="命令执行环境：auto / host / docker / off（GAI_EXECUTOR）。",
     )
     execute_timeout_seconds: int = Field(
         default=EXECUTE_TIMEOUT_SECONDS,
@@ -195,21 +193,9 @@ class Settings(BaseSettings):
             "命令审批策略：dangerous（危险命令才弹）/ always / never（GAI_EXECUTE_APPROVAL）。"
         ),
     )
-    wsl_distro: str | None = Field(
-        default=None,
-        description="WSL 发行版名称；留空用默认发行版（GAI_WSL_DISTRO）。",
-    )
     docker_image: str = Field(
         default=DOCKER_IMAGE,
         description="docker 执行器使用的镜像（GAI_DOCKER_IMAGE）。",
-    )
-    lima_instance: str = Field(
-        default=LIMA_INSTANCE,
-        description="lima 执行器使用的实例名（GAI_LIMA_INSTANCE）。",
-    )
-    lima_workdir: str | None = Field(
-        default=None,
-        description=f"lima 实例内的工作目录；留空用 {LIMA_WORKDIR}（GAI_LIMA_WORKDIR）。",
     )
 
     debug: bool = Field(
