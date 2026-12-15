@@ -3,7 +3,6 @@
 - 对话历史由 `AsyncSqliteSaver` 负责（`thread_id` 为会话键），不自己存消息。
 - 会话列表另建 `gaca_sessions` 表：不依赖 langgraph 的 checkpoint 内部表结构，
   也能列出「已建会话但还没发过消息」的条目。
-- 规格见 `docs/specs/006-session-memory.md`。
 """
 
 from __future__ import annotations

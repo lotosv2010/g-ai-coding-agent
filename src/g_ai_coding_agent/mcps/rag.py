@@ -1,7 +1,6 @@
 """内置 `rag` MCP 服务的启动描述：把 `Settings` 翻译成一条 stdio 服务配置。
 
 连接逻辑仍走 `mcps/client.py`（配置驱动），本模块只决定用哪个解释器、带哪些参数与环境变量。
-规格见 `docs/specs/015-rag-mcp-service.md`。
 """
 
 from __future__ import annotations

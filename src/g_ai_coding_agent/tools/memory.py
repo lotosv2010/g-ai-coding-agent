@@ -2,7 +2,7 @@
 
 - 笔记按**本地日期**切分：`<memory_dir>/notes/YYYY-MM-DD.md`。
 - 本模块只依赖标准库、pydantic 与 langchain-core，不 import `deepagents`；
-  布局、预算与注入在 `agents/memory.py`，规格见 `docs/specs/008-memory.md`。
+  布局、预算与注入在 `agents/memory.py`。
 """
 
 from __future__ import annotations

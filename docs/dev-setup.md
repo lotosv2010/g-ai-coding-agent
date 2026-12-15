@@ -86,7 +86,7 @@ uv run gaca --trace               # 逐步打印工具调用与结果
 uv run gaca -w D:\path\to\project # 把该目录本身作为工作区
 ```
 
-运行产物位置（见 `config/layout.py` 与 `docs/specs/009-directory-layout.md`）：
+运行产物位置（见 `config/layout.py`）：
 
 | 内容 | 位置 |
 | --- | --- |
@@ -99,8 +99,30 @@ uv run gaca -w D:\path\to\project # 把该目录本身作为工作区
 `D--github-g-ai-coding-agent`。工作区里的产物与 `~/.gaca/` 里的会话、记忆互不影响；要清历史就删
 状态目录。
 
-会话内命令：输入 `/` 弹出命令菜单；`/model`（方向键选择或 `/model <名称>` 直接切换）、`/new`、`/resume`、`/memory`、`/help`、`/exit`。
-等待模型或执行工具时终端有 spinner 提示。
+会话内命令：输入 `/` 弹出命令菜单；`/model`（方向键选择或 `/model <名称>` 直接切换）、`/new`、`/resume`、
+`/memory`、`/skills [reload]`、`/exec`、`/mcp`、`/rag`、`/help`、`/exit`。等待模型或执行工具时终端有 spinner 提示。
+
+### 命令执行器
+
+`GAI_EXECUTOR` 取 `auto`（默认，解析成 `host`）/ `host` / `docker` / `off`。
+`/exec` 查看当前档位与审批模式；`GAI_EXECUTOR=off` 时 `execute` 工具不出现在工具列表里（不是调用报错）。
+
+```powershell
+$env:GAI_EXECUTOR = "docker"; uv run gaca     # 命令跑进一次性容器
+$env:GAI_EXECUTOR = "off";    uv run gaca     # 只读写文件
+```
+
+### 容器运行
+
+```powershell
+docker build -t gaca:dev .
+docker compose run --rm gaca                  # 交互式 REPL，工作区挂宿主当前目录
+docker compose run --rm gaca --version
+$env:WORKSPACE = "D:\path\to\project"; docker compose run --rm gaca
+```
+
+容器内默认 `GAI_EXECUTOR=host`；要用 docker 执行器（DooD，需挂宿主 `docker.sock`）走
+`docker compose run --rm gaca-docker-exec`。会话库与记忆存在命名卷 `gaca-state` 里，不随容器销毁丢失。
 
 ## 6. 断点调试
 

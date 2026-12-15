@@ -6,8 +6,7 @@ from g_ai_coding_agent.rag.bailian import build_bailian_client
 ```
 
 `bailian` 不在此导出，与 `tools/__init__.py` 不导出写侧的先例一致；Agent 侧只经
-`servers/rag.py` 拿到只读工具。规格见 `docs/specs/013-rag-knowledge-base.md`、
-`docs/specs/014-bailian-knowledge-base-admin.md`、`docs/specs/015-rag-mcp-service.md`。
+`servers/rag.py` 拿到只读工具。
 """
 
 from __future__ import annotations

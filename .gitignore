@@ -18,15 +18,8 @@ dist/
 .ruff_cache/
 .mypy_cache/
 
-# ── 运行时产物：workspace 只保留骨架文件 ──
-workspace/*
-!workspace/README.md
-
-# ── 沙盒与部署临时产物 ──
-deploy/**/data/
+# ── 运行时产物 ──
 *.log
-.lima/
-*.qcow2
 
 # ── 本地私密配置 ──
 .claude/settings.local.json

@@ -1,7 +1,6 @@
 """模型接入：把配置里的 provider 装配成 LangChain `BaseChatModel`。
 
 上层只依赖 `build_chat_model()`，不 import 具体供应商包（anthropic / openai）。
-规格见 `docs/specs/004-model-access.md`。
 """
 
 from __future__ import annotations

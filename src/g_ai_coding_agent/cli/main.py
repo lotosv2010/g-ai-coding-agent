@@ -86,7 +86,7 @@ typer.main.get_command = _localized_get_command
 
 app = typer.Typer(
     name="gaca",
-    help="AI 编程智能体：本地编码 + 沙盒运行 + 持续部署",
+    help="终端里的编码智能体：直接读写你的项目、执行命令、检索知识库",
     no_args_is_help=False,
     invoke_without_command=True,
     context_settings=HELP_OPTS,

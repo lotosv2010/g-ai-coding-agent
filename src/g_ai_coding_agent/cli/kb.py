@@ -4,7 +4,6 @@
 - 凭据与业务空间沿用检索那份配置：`rag_access_key_id` / `rag_access_key_secret` /
   `rag_workspace_id`，类目 ID 用 `rag_category_id`。
 - 索引参数既接受索引 ID，也接受 `rag_knowledge_bases` 里的别名。
-- 规格见 `docs/specs/014-bailian-knowledge-base-admin.md`。
 """
 
 from __future__ import annotations

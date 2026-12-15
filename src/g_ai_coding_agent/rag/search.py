@@ -3,7 +3,7 @@
 - 走「知识检索服务（agent 驱动）」HTTP 接口：一个已发布的 `agent_id` + 自然语言 `query`；
   TopK、相似度阈值、rerank 等策略都在控制台的检索服务里配置，接口没有对应参数。
 - 本模块只依赖标准库、httpx、pydantic，不 import langchain / agents / cli；
-  MCP 薄壳在 `servers/rag.py`，规格见 `docs/specs/015-rag-mcp-service.md`。
+  MCP 薄壳在 `servers/rag.py`。
 """
 
 from __future__ import annotations

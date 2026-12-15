@@ -5,7 +5,6 @@
 与 remote（`url`/`headers`）都支持。依赖 `langchain.mcp.MCPAdapter` + `fastmcp`，
 任何异常都软着陆成「无工具 + 错误说明」，调用方（`cli/repl.py`）据此降级而不崩会话。
 `Connection closed` 这类瞬时故障会自动重连，避免 npx 偶发拉包失败就丢掉整个服务。
-规格见 `docs/specs/011-mcp-integration.md` 与 `docs/specs/015-rag-mcp-service.md`。
 """
 
 from __future__ import annotations

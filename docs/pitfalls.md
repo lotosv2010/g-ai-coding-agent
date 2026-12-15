@@ -9,18 +9,18 @@ uv sync                                  # 安装依赖
 uv run gaca --help                        # CLI 入口
 uv run pytest -q                         # 测试
 uv run ruff check src tests              # 静态检查
-pwsh -File scripts/setup-sandbox.ps1     # 初始化 Lima 沙盒（后续阶段）
+uv run python scripts/check_rag_mcp.py --project-root .   # RAG MCP 契约检查
 ```
 
 ## deepagents
 
 - `create_deep_agent(permissions=...)` 与 `FilesystemMiddleware(permissions=...)` 都接受权限参数；
   两边都传且值不相等时才抛 `ValueError`。本项目只在 `create_deep_agent` 一处传，避免重复。
-- 自定义沙盒继承 `BaseSandbox`，只需实现 `execute()` / `upload_files()` / `download_files()` / `id`；其余文件操作都由 `execute()` 派生。
-- 沙盒后端（实现 `SandboxBackendProtocol`、支持执行）叠加 `permissions` 时，`FilesystemMiddleware._set_permissions()`
+- 自定义执行后端继承 `BaseSandbox`，只需实现 `execute()` / `upload_files()` / `download_files()` / `id`；其余文件操作都由 `execute()` 派生。
+- 执行后端（实现 `SandboxBackendProtocol`、支持执行）叠加 `permissions` 时，`FilesystemMiddleware._set_permissions()`
   要求所有权限路径都落在 `CompositeBackend` 的路由前缀内，否则直接抛 `NotImplementedError`。默认的会话库
-  deny 规则必然触发，因此 P4 **不能「只替换 backend」**：需用 `CompositeBackend` 把受保护路径路由到非执行后端，
-  或把权限规则限定在路由前缀内。见 `docs/specs/001-agent-core.md`、`006-session-memory.md`。
+  deny 规则必然触发，因此不能「只替换 backend」：需用 `CompositeBackend` 把受保护路径路由到非执行后端，
+  或把权限规则限定在路由前缀内。
 - 版本约束（按 `.venv` 内 0.7.46 源码核验；升级前逐条确认）：
   - backend 参数必须传**实例**：工厂函数在 **0.7** 已移除。
   - `FilesystemMiddleware(_permissions=...)` 自 **0.7.31** 弃用、**0.9.0** 移除；当前锁 `<0.8` 安全，升 0.9 前必须改。
@@ -75,10 +75,32 @@ pwsh -File scripts/setup-sandbox.ps1     # 初始化 Lima 沙盒（后续阶段�
 - 记忆与权限只在 `backend is None`（默认装配）时叠加；显式传 backend 的调用方拿不到 `/memory/` 路由。
 - `remember` 直写宿主文件、绕过 backend 权限；因此它固定绑到**项目**记忆目录，不提供写全局层的入口。
 - 全局 `SOUL.md` 只读靠 `FilesystemPermission(deny, paths=["/global-memory/SOUL.md"])`，必须写**精确文件名**；
-  写成通配符会触发上一条「拦掉所有目录删除」。同理，权限路径必须落在某个路由前缀内（P4 沙盒约束）。
+  写成通配符会触发上一条「拦掉所有目录删除」。同理，权限路径必须落在某个路由前缀内。
 - 状态与记忆都在 `~/.gaca/projects/<key>/` 下，清理工作区不会丢；反过来清理项目状态目录才会丢历史。
   `project_key` 不做连续 `-` 折叠，形如 `D--github-g-ai-coding-agent`；不同路径清洗后可能撞名并共享状态目录。
 - 笔记按**本地日期**命名；REPL 跨零点后 `/new`，注入的笔记路径可能过期，但 `remember` 始终按真实日期写入。
+
+## 技能
+
+- 技能列表按 **thread 缓存**在 state 的 `skills_metadata`，由 `SkillsMiddleware.before_agent` 写入。
+  会话内新建或改动技能**不会**自动生效；`/skills reload` 必须调
+  `aupdate_state(config, {"skills_metadata": None})` 把缓存清掉，下一轮 `before_agent` 才重扫。
+- 源目录不存在会 `backend.ls()` 返回 `path_not_found`，然后把错误写进系统提示的
+  `<skill_load_warnings>`。`resolve_runtime_paths()` 因此预建 `~/.gaca/skills` 与 `.gaca/skills`，
+  否则每次启动都刷警告。这不违反「工作区不预建目录」——两个都在 `~/.gaca` 与 `.gaca/` 下。
+- `/skills` 命令不能读图状态：新会话第一次发言之前 `skills_metadata` 是空的，会显示「未加载」。
+  直接调 `deepagents.middleware.skills._list_skills_with_errors(backend, source_path)` 才是与模型
+  看到的一致；它是私有 API，版本锁 `<0.8`，升级前核对。
+- `create_deep_agent(skills=...)` 只接受 `list[str]`，而 `SkillsMiddleware` 内部支持
+  `(path, label)` 元组。要显示来源标签就得自己包一层，别指望传进 `create_deep_agent`。
+- 技能名 1–64 字符、仅小写字母/数字/连字符、必须与父目录同名。不合法只 warning 跳过，不报错——
+  表现为「技能没出现」，不会告诉你哪里写错。
+- **YAML frontmatter 的 `description` 含 ASCII 冒号加空格（`: `）时必须加引号**，否则是非法 YAML，
+  `Skill at … failed metadata parse or name validation; skipping`。中文全角冒号不受影响。
+- `_WorkspaceBackend.ls("/")` / `als("/")` 只列 default 后端，新增的 `/skills/*` 路由因此不会出现在
+  工作区根列表里，无需额外处理。
+- SKILL.md 的 frontmatter 支持 `metadata.include_tools`：读到该技能后才向模型披露对应工具。
+  当前未使用，将来按技能收窄 MCP 工具面时从这里入手。
 
 ## fastmcp / MCP
 
@@ -142,13 +164,6 @@ pwsh -File scripts/setup-sandbox.ps1     # 初始化 Lima 沙盒（后续阶段�
 - 管理接口走 AccessKey 签名（`bailian.cn-beijing.aliyuncs.com`），检索走 Bearer API Key，两套凭证互不用；
   管理客户端**不受** `rag_enabled` 控制，开关关着也能用 `gaca kb`。
 
-## Lima
-
-- 调用统一走 `runtime/lima.py`，命令体用 base64 传输，避免引号与编码损坏。
-- Windows 侧必须显式 `encoding="utf-8"` 并加 `CREATE_NO_WINDOW`，否则中文输出会按 GBK 解码出错。
-- Lima 在 Windows 上依赖 WSL2 或 Hyper-V 作为虚拟化后端，落地前先确认 `limactl --version` 可用。
-- 宿主机与实例之间的挂载 I/O 慢于实例内部磁盘，仓库应放在实例内部。
-
 ## 命令执行
 
 - **执行后端与权限规则不能共存于工作区内路径**：default 后端实现 `SandboxBackendProtocol` 后，
@@ -156,7 +171,7 @@ pwsh -File scripts/setup-sandbox.ps1     # 初始化 Lima 沙盒（后续阶段�
   `CompositeBackend` 的路由前缀开头，否则抛 `NotImplementedError`。`/sessions.db` 这类落回工作区的规则
   必然触发，因此 `build_agent()` 在这种组合下直接启动失败。`/global-memory/SOUL.md` 在路由前缀内，安全。
 - `execute` 在 deepagents 0.7.46 是**从工具列表里过滤掉**，不是调用时返回错误。判断是否启用执行
-  看 `backend.supports_execution()`（本项目经 `SandboxExecBackend` 双继承 `FilesystemBackend` +
+  看 `backend.supports_execution()`（本项目经 `CommandExecBackend` 双继承 `FilesystemBackend` +
   `SandboxBackendProtocol` 拿到），别指望模型能看到"执行不可用"的提示。
 - HITL 中断**不会**出现在 `stream_mode=["messages", "tools"]` 的事件流里。只能等流结束后读
   `await agent.aget_state(config)` 的 `.interrupts`，再用 `Command(resume={"decisions": [...]})` 续跑。
@@ -200,7 +215,7 @@ pwsh -File scripts/setup-sandbox.ps1     # 初始化 Lima 沙盒（后续阶段�
 ## 配置
 
 - Windows 上 `os.chmod(0o600)` 只影响只读位，配置文件权限保护实际只在 POSIX 生效。
-- `Settings` 未配置 `env_file`，仓库根的 `.env` **不会被读取**（`docs/specs/005-cli-and-config.md` 亦如此说明）。
+- `Settings` 未配置 `env_file`，仓库根的 `.env` **不会被读取**。
   不要依赖 `.env`；配置走 `GAI_*` 环境变量或 `~/.gaca/config.json` / `.gaca/config.json`。
 - 项目级配置跟随**项目根**（`set_project_root()`），不是 `Path.cwd()`；`get_settings()` 有 `lru_cache`，
   改变项目根后必须 `cache_clear()`，否则仍读到上一个项目的配置。

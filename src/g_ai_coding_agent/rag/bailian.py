@@ -4,7 +4,6 @@
   检索链路仍走 `rag/search.py`（只读，Bearer API Key）。
 - 本模块不 import `deepagents` / `agents` / `mcps`，SDK 在首次调用时才导入，
   不用 `gaca kb` 的会话不付 `apscheduler`、`websocket-client` 等传递依赖的 import 成本。
-- 规格见 `docs/specs/014-bailian-knowledge-base-admin.md`。
 """
 
 from __future__ import annotations

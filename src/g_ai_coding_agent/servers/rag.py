@@ -1,7 +1,7 @@
 """百炼知识库 MCP 服务端（stdio，只读）。
 
 - 薄壳：工具实现全在 `rag/`（`build_rag_client` / `format_rag_result`），本模块只做签名、
-  错误软着陆与 stdio 启动，规格见 `docs/specs/015-rag-mcp-service.md`。
+  错误软着陆与 stdio 启动。
 - 启动：`python -m g_ai_coding_agent.servers.rag [--project-root DIR]`，由 `mcps/rag.py` 注册。
 - **stdout 是 JSON-RPC 通道**：这里不得 `print`，日志只走 `logging`（默认 stderr）；
   `show_banner=False` 也是硬要求——banner 会查新版本并发网络请求。

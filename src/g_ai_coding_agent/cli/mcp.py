@@ -2,7 +2,6 @@
 
 只做增删查，不连接服务——连接状态与工具列表在会话里用 `/mcp` 看。
 服务结构沿用 Claude Desktop 的 `mcpServers`，校验统一走 `mcps.check_mcp_server`。
-规格见 `docs/specs/012-mcp-cli.md`。
 """
 
 from __future__ import annotations
