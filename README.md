@@ -114,13 +114,32 @@ Makefile 只是这些命令的快捷入口：`make sync / test / lint / fmt / ve
 
 ## 容器
 
-把 gaca 本身装进镜像运行，工作区挂宿主目录：
+把 gaca 本身装进镜像运行，工作区挂宿主目录。核心机制：gaca 进程跑在容器里，但工作区通过
+bind mount 挂的是宿主机真实目录，所以读写、生成的产物都直接落在宿主机，容器销毁不影响文件；
+会话/记忆另存命名卷 `gaca-state`，也不随容器销毁丢失。
+
+`Dockerfile` 定义「镜像怎么造」（产出 image），`docker-compose.yml` 定义「容器怎么跑」
+（引用 `build: .` 构建，编排挂载、环境变量、数据卷）。两者与 `GAI_EXECUTOR=docker`
+（gaca 把命令跑进另一个一次性容器）是两件不同的事。
+
+### 前置准备
+
+1. 安装并启动 Docker Desktop。
+2. 可选但推荐：在项目根目录建 `.env` 放 API Key（变量形如 `GAI_PROVIDER` / `GAI_MODEL` /
+   `GAI_DEEPSEEK_API_KEY`），只在运行时注入（`env_file: .env`），绝不进镜像；不建也能启动，
+   缺凭证由 `gaca init` 提示。
+
+### 常用命令
 
 ```bash
-docker compose run --rm gaca            # 交互式 REPL
-docker compose run --rm gaca --version  # 单条命令
-WORKSPACE=/path/to/project docker compose run --rm gaca
+docker compose run --rm gaca            # 交互式 REPL，工作区挂宿主「当前目录」
+docker compose run --rm gaca --version  # 单条命令，不进 REPL
+WORKSPACE=/path/to/project docker compose run --rm gaca   # 指定工作区目录
+docker ps                               # 查看正在运行的容器
+docker exec -it <容器名> bash           # 进入已运行容器的 shell（REPL 开着期间有效）
 ```
+
+PowerShell 下指定工作区：`$env:WORKSPACE = "D:\path\to\project"; docker compose run --rm gaca`。
 
 容器内默认 `GAI_EXECUTOR=host`（命令在 gaca 容器里执行）。要用 `docker` 执行器（Docker-out-of-Docker，
 需要挂宿主 `docker.sock`、接受等同 root 的权限风险）走单独的一档：
@@ -129,4 +148,13 @@ WORKSPACE=/path/to/project docker compose run --rm gaca
 docker compose run --rm gaca-docker-exec
 ```
 
-API Key 只从运行时注入（`env_file: .env`），绝不进镜像。
+### 进入运行中的容器
+
+REPL 一开容器即存在，退出即被 `--rm` 删除，所以「进入」只在 REPL 开着期间有效：
+
+1. 终端 A 起 REPL 别关：`docker compose run --rm gaca`；
+2. 终端 B 用 `docker ps` 查容器名（形如 `g-ai-coding-agent-gaca-run-xxxx`）；
+3. `docker exec -it <容器名> bash` 进入，得到容器内 shell（用户 `agent`、目录 `/workspace`）。
+
+注意：`docker exec` 打开的是新 shell，不会接管 REPL 界面；容器内命令直接跑 `gaca` 即可。
+长期状态靠命名卷 `gaca-state` 持久化，不靠容器本身存活。
