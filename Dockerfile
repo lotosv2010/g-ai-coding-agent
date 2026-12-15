@@ -54,7 +54,11 @@ RUN set -eux; \
     fi
 
 # 非 root：容器内写文件的归属与宿主机用户分离时，bind mount 的产物仍归宿主用户。
-RUN useradd --create-home --uid 1000 agent
+# `.gaca` 必须先建好并归 agent：`gaca-state` 命名卷挂到这里，空卷会继承镜像目录的属主；
+# 目录缺失时 Docker 会以 root 创建挂载点，进程写不了。
+RUN useradd --create-home --uid 1000 agent \
+ && mkdir -p /home/agent/.gaca \
+ && chown agent:agent /home/agent/.gaca
 
 COPY --from=builder --chown=agent:agent /app/.venv /app/.venv
 COPY --from=builder --chown=agent:agent /app/src /app/src
