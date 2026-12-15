@@ -24,7 +24,7 @@ from .redact import mask_args, mask_url
 from .terminal import can_encode
 
 if TYPE_CHECKING:
-    from g_ai_coding_agent.agents import ExecutorStatus, MemoryStatus
+    from g_ai_coding_agent.agents import ExecutorStatus, MemoryStatus, SkillEntry
     from g_ai_coding_agent.mcps import McpToolHandle
     from g_ai_coding_agent.rag import RagClient, RagResult
 
@@ -85,7 +85,7 @@ def print_banner(
     model_label: str,
     *,
     workspace: Path | None = None,
-    sandbox: ExecutorStatus | None = None,
+    exec_status: ExecutorStatus | None = None,
 ) -> None:
     """启动时的欢迎页：左侧图标，右侧三行——版本、模型、工作区（+ 执行环境）。"""
     info = Text()
@@ -100,10 +100,10 @@ def print_banner(
         info.append(f"{ICON_PATH} ", style="cyan")
         info.append(str(workspace), style="dim")
     # 未启用执行（off 或环境不可用）时不加这行，保持原来的三行欢迎页。
-    if sandbox is not None and sandbox.workdir and sandbox.kind != "off":
+    if exec_status is not None and exec_status.workdir and exec_status.kind != "off":
         info.append("\n")
         info.append(f"{ICON_EXEC} ", style="cyan")
-        info.append(f"执行 {sandbox.kind} · {sandbox.workdir}", style="dim")
+        info.append(f"执行 {exec_status.kind} · {exec_status.workdir}", style="dim")
 
     grid = Table.grid(padding=(0, 2))
     grid.add_column(no_wrap=True, vertical="middle")
@@ -572,8 +572,8 @@ def print_memory_status(
     )
 
 
-def print_sandbox_status(status: ExecutorStatus | None, *, approval: str) -> None:
-    """`/sandbox`：执行器、工作目录、审批模式与不可用原因。"""
+def print_exec_status(status: ExecutorStatus | None, *, approval: str) -> None:
+    """`/exec`：执行器、工作目录、审批模式与不可用原因。"""
     if status is None or status.kind == "off":
         console.print(
             Text.assemble((f"{ICON_EXEC} ", "bold cyan"), ("命令执行", "bold"), (" · 关闭", "yellow"))
@@ -582,7 +582,7 @@ def print_sandbox_status(status: ExecutorStatus | None, *, approval: str) -> Non
             console.print(Text(status.detail, style="dim"))
         console.print(
             Text(
-                "文件工具仍可用。要启用：设 GAI_EXECUTOR=host（或 wsl / docker / lima）。",
+                "文件工具仍可用。要启用：设 GAI_EXECUTOR=host（或 docker）。",
                 style="dim",
             )
         )
@@ -614,6 +614,40 @@ def print_sandbox_status(status: ExecutorStatus | None, *, approval: str) -> Non
     console.print(Text(f"审批：{mode}", style="dim"))
     if status.detail:
         console.print(Text(status.detail, style="dim"))
+
+
+def print_skills(
+    entries: Sequence[SkillEntry],
+    *,
+    errors: Sequence[str] = (),
+    user_skills: Path,
+    project_skills: Path,
+) -> None:
+    """`/skills`：已加载技能的名称、来源与描述；加载告警原样列出。"""
+    console.print(
+        Text.assemble(
+            (f"{ICON_STEP} ", "bold cyan"),
+            ("技能", "bold"),
+            (f" · {len(entries)} 个" if entries else " · 未加载到", "cyan" if entries else "yellow"),
+        )
+    )
+    if entries:
+        table = Table(box=None, padding=(0, 2), show_header=True, header_style="dim")
+        table.add_column("技能", style="cyan", no_wrap=True)
+        table.add_column("来源", no_wrap=True)
+        table.add_column("说明")
+        for entry in entries:
+            table.add_row(entry.name, entry.label, entry.description)
+        console.print(table)
+    else:
+        console.print(
+            Text(f"新建：在 {user_skills} 下建一个子目录，放 SKILL.md（含 name / description）。", style="dim")
+        )
+    for error in errors:
+        console.print(Text(error, style="yellow"))
+    console.print(
+        Text(f"来源目录：{user_skills}（用户）、{project_skills}（项目）。改完用 /skills reload 重读。", style="dim")
+    )
 
 
 def print_mcp_servers(

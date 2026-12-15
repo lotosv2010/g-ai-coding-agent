@@ -13,7 +13,8 @@ CommandKind = Literal[
     "new",
     "resume",
     "memory",
-    "sandbox",
+    "skills",
+    "exec",
     "mcp",
     "rag",
     "unknown",
@@ -45,7 +46,8 @@ COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec("/resume", "/resume", "选择并恢复历史会话"),
     CommandSpec("/new", "/new", "新建会话（当前会话保留）"),
     CommandSpec("/memory", "/memory", "查看长期记忆占用与预算"),
-    CommandSpec("/sandbox", "/sandbox", "查看命令执行环境与审批模式"),
+    CommandSpec("/skills", "/skills [reload]", "查看已加载的技能；reload 重新读取"),
+    CommandSpec("/exec", "/exec", "查看命令执行环境与审批模式"),
     CommandSpec("/mcp", "/mcp", "查看 MCP 服务与工具"),
     CommandSpec("/rag", "/rag [问题]", "查看知识库配置或试检索"),
     CommandSpec("/help", "/help", "显示本帮助"),
@@ -61,7 +63,8 @@ def parse_command(line: str) -> Command:
     - `/help` → `help`
     - `/model` → `model`（无参数时 `argument` 为 None）
     - `/new` → `new`，`/resume` → `resume`，`/memory` → `memory`
-    - `/sandbox` → `sandbox`，`/mcp` → `mcp`
+    - `/skills` → `skills`（带 `reload` 时 `argument` 为 `reload`）
+    - `/exec` → `exec`，`/mcp` → `mcp`
     - `/rag` → `rag`（带问题时 `argument` 为问题文本）
     - 其他 `/xxx` → `unknown`，`raw` 保留原输入
     """
@@ -85,8 +88,10 @@ def parse_command(line: str) -> Command:
         return Command("resume", raw=text)
     if normalized == "memory":
         return Command("memory", raw=text)
-    if normalized == "sandbox":
-        return Command("sandbox", raw=text)
+    if normalized == "skills":
+        return Command("skills", argument=argument, raw=text)
+    if normalized == "exec":
+        return Command("exec", raw=text)
     if normalized == "mcp":
         return Command("mcp", raw=text)
     if normalized == "rag":

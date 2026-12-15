@@ -17,6 +17,10 @@ PROJECTS_DIR_NAME = "projects"
 MCP_DIR_NAME = "mcp"
 #: 命令完整输出等临时文件的存放目录名（状态目录下，不落工作区）。
 LOGS_DIR_NAME = "logs"
+#: 压缩历史、大工具结果与二进制 blob 的存放目录名（状态目录下，不落工作区）。
+ARTIFACTS_DIR_NAME = "artifacts"
+#: 技能目录名：`~/.gaca/skills/` 与 `<项目根>/.gaca/skills/`，每个技能一个子目录。
+SKILLS_DIR_NAME = "skills"
 
 #: 项目 key 长度上限；超出时截断并追加哈希后缀。
 _MAX_KEY_LEN = 64
@@ -56,13 +60,23 @@ def global_memory_dir() -> Path:
     return user_config_dir() / GLOBAL_MEMORY_DIR_NAME
 
 
+def user_skills_dir() -> Path:
+    """用户自定义技能目录：`~/.gaca/skills/<name>/SKILL.md`，跨项目复用。"""
+    return user_config_dir() / SKILLS_DIR_NAME
+
+
+def project_skills_dir(root: Path) -> Path:
+    """项目级技能目录：`<项目根>/.gaca/skills/`，跟随仓库分发。"""
+    return root / CONFIG_DIR_NAME / SKILLS_DIR_NAME
+
+
 def projects_root() -> Path:
     """按项目隔离的状态根：`~/.gaca/projects/`。"""
     return user_config_dir() / PROJECTS_DIR_NAME
 
 
 def project_key(root: Path) -> str:
-    """把项目根绝对路径清洗成目录名，规则见 `docs/specs/009-directory-layout.md`。"""
+    """把项目根绝对路径清洗成目录名，规则见 `docs/pitfalls.md`。"""
     text = str(root.expanduser().resolve())
     slug = re.sub(r"[^A-Za-z0-9._-]", "-", text).strip("-")
     if not slug:

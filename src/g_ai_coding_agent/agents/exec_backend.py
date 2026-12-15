@@ -1,9 +1,9 @@
 """命令执行的 deepagents 后端与审批配置。
 
-`SandboxExecBackend` 与 deepagents 自带的 `LocalShellBackend` 同形：
+`CommandExecBackend` 与 deepagents 自带的 `LocalShellBackend` 同形：
 `FilesystemBackend` 提供文件方法（落宿主机工作区），`SandboxBackendProtocol` 让
 `supports_execution()` 为 True，`execute` 工具自动出现在模型工具列表里；
-真正的命令委托给 `runtime` 包里的可插拔执行器，本模块不认识 wsl / docker / lima。
+真正的命令委托给 `runtime` 包里的可插拔执行器（宿主机 / docker），本模块不认识具体实现。
 
 这是 `agents/` 包里第三个 deepagents 导入点（另外两个是 `assembly.py` 与 `memory.py`）。
 """
@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "LOGS_VIRTUAL_DIR",
     "MAX_OUTPUT_CHARS",
-    "SandboxExecBackend",
+    "CommandExecBackend",
     "build_execute_interrupt_on",
 ]
 
@@ -44,7 +44,7 @@ MAX_OUTPUT_CHARS = 100_000
 MAX_TIMEOUT_SECONDS = 3600
 
 
-class SandboxExecBackend(FilesystemBackend, SandboxBackendProtocol):
+class CommandExecBackend(FilesystemBackend, SandboxBackendProtocol):
     """文件落宿主机工作区，命令交给 `executor` 执行。"""
 
     def __init__(

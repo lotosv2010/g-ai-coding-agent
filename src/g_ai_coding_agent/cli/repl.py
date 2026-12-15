@@ -2,7 +2,6 @@
 
 会话历史完全由 LangGraph checkpointer 承担（`thread_id` 为会话键），
 本模块只负责：续接/切换会话、流式渲染、失败后分叉回退。
-规格见 `docs/specs/006-session-memory.md`。
 """
 
 from __future__ import annotations
@@ -26,6 +25,7 @@ from g_ai_coding_agent.agents import (
     open_checkpointer,
     pending_approvals,
     pending_elicitations,
+    skill_catalog,
 )
 from g_ai_coding_agent.config import RuntimePaths, Settings, get_settings
 from g_ai_coding_agent.config.defaults import DEFAULT_APPROVAL
@@ -50,6 +50,7 @@ from .render import (
     print_error,
     print_event,
     print_exec_output,
+    print_exec_status,
     print_incomplete_turn,
     print_info,
     print_markdown,
@@ -58,9 +59,9 @@ from .render import (
     print_models,
     print_rag_result,
     print_rag_status,
-    print_sandbox_status,
     print_session_banner,
     print_session_persist_hint,
+    print_skills,
     print_tool_error,
     print_tool_start,
 )
@@ -234,7 +235,7 @@ class _Session:
         print_banner(
             self.bundle.label,
             workspace=self.paths.workspace_root,
-            sandbox=self.bundle.sandbox.status if self.bundle.sandbox else None,
+            exec_status=self.bundle.exec_status.status if self.bundle.exec_status else None,
         )
 
     async def start(self, model_name: str | None) -> None:
@@ -334,8 +335,8 @@ class _Session:
                 checkpointer=self.saver,
                 settings=self.settings,
                 paths=self.paths,
-                # 沿用已解析的执行器：重建只换模型，不重复探测 wsl / docker。
-                sandbox=self.bundle.sandbox,
+                # 沿用已解析的执行器：重建只换模型，不重复探测 docker。
+                exec_status=self.bundle.exec_status,
                 # 复用已预取的 MCP 工具，不重连服务。
                 mcp_tools=self.mcp.tools,
             )
@@ -357,10 +358,10 @@ class _Session:
             enabled=self.settings.memory_enabled,
         )
 
-    def _show_sandbox(self) -> None:
-        """`/sandbox`：执行器、工作目录与审批模式。"""
-        print_sandbox_status(
-            self.bundle.sandbox.status if self.bundle.sandbox else None,
+    def _show_exec(self) -> None:
+        """`/exec`：执行器、工作目录与审批模式。"""
+        print_exec_status(
+            self.bundle.exec_status.status if self.bundle.exec_status else None,
             approval=self.settings.execute_approval or DEFAULT_APPROVAL,
         )
 
@@ -379,6 +380,40 @@ class _Session:
             # 全关时仍列出已配置项，让用户知道启用后有哪些服务。
             servers = dict(self.settings.mcp_servers or {})
         print_mcp_status(self.mcp, servers=servers, enabled=enabled)
+
+    async def _show_skills(self, argument: str | None) -> None:
+        """`/skills`：三个来源的技能清单；`/skills reload` 清掉 thread 缓存再重读。
+
+        清单直接调 `skill_catalog()` 读后端，不读图状态：`skills_metadata` 只在
+        `before_agent` 里写，新会话第一次发言之前是空的，读状态会显示「未加载到」。
+        重载只清缓存——下一轮 `before_agent` 会重新扫描，届时新增/修改的技能才生效。
+        """
+        if argument is not None and argument != "reload":
+            print_error("用法：/skills 或 /skills reload")
+            return
+
+        if self.bundle.backend is None:
+            print_error("当前后端不支持技能（未装配文件系统后端）。")
+            return
+
+        if argument == "reload":
+            try:
+                # 清掉缓存标记本身，内容由下一轮 before_agent 重写；刷新后立即使新清单可见。
+                await self.bundle.agent.aupdate_state(
+                    self._thread_config(), {"skills_metadata": None}
+                )
+            except Exception as exc:  # noqa: BLE001 - 新会话可能还没有检查点
+                print_error(f"重载失败：{exc}")
+                return
+            print_info("已清空技能缓存，下一轮重新读取。")
+
+        entries, errors = skill_catalog(self.bundle.backend)
+        print_skills(
+            entries,
+            errors=errors,
+            user_skills=self.paths.user_skills,
+            project_skills=self.paths.project_skills,
+        )
 
     async def _show_rag(self, argument: str | None) -> None:
         """`/rag`：不带参数看配置；带问题时用纯客户端试检索，不经 Agent 图。"""
@@ -456,8 +491,11 @@ class _Session:
         if command.kind == "memory":
             self._show_memory()
             return True
-        if command.kind == "sandbox":
-            self._show_sandbox()
+        if command.kind == "skills":
+            await self._show_skills(command.argument)
+            return True
+        if command.kind == "exec":
+            self._show_exec()
             return True
         if command.kind == "mcp":
             self._show_mcp()
@@ -491,8 +529,8 @@ class _Session:
             self._fail(str(exc), pre_turn_id)
         except KeyboardInterrupt:
             # 正在跑的命令先终止进程树，否则 Ctrl+C 只是放弃等待、子进程仍在后台。
-            if self.bundle.execution is not None:
-                self.bundle.execution.cancel()
+            if self.bundle.exec_backend is not None:
+                self.bundle.exec_backend.cancel()
                 self._fail("已中断本轮生成，正在执行的命令已终止；下一轮从本轮之前继续。", pre_turn_id)
             else:
                 self._fail("已中断本轮生成；下一轮从本轮之前继续。", pre_turn_id)

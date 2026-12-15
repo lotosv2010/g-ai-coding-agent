@@ -11,10 +11,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .paths import (
+    ARTIFACTS_DIR_NAME,
     LOGS_DIR_NAME,
     global_memory_dir,
     project_memory_dir,
+    project_skills_dir,
     project_state_dir,
+    user_skills_dir,
 )
 from .settings import Settings
 
@@ -31,6 +34,12 @@ class RuntimePaths:
     global_memory: Path
     #: 命令完整输出等临时文件；映射为虚拟路径 `/logs/`，不在工作区内。
     logs_dir: Path
+    #: 压缩历史、大工具结果与 blob offload；映射为虚拟路径 `/artifacts/`。
+    artifacts_dir: Path
+    #: 用户自定义技能；映射为虚拟路径 `/skills/user/`。
+    user_skills: Path
+    #: 项目级技能；映射为虚拟路径 `/skills/project/`。
+    project_skills: Path
 
 
 def resolve_runtime_paths(
@@ -56,6 +65,9 @@ def resolve_runtime_paths(
     global_memory = global_memory_dir()
     # 状态子目录，跟 `GAI_STATE_DIR` 走；只在真正落盘时创建。
     logs_dir = state_dir / LOGS_DIR_NAME
+    artifacts_dir = state_dir / ARTIFACTS_DIR_NAME
+    user_skills = user_skills_dir()
+    project_skills = project_skills_dir(project_root)
 
     # 工作区不预建：用户没说要建项目时不应凭空多出一个空目录，
     # 首次 write 时由 FilesystemBackend 自动创建。
@@ -63,6 +75,11 @@ def resolve_runtime_paths(
     if settings.memory_enabled:
         project_memory.mkdir(parents=True, exist_ok=True)
         global_memory.mkdir(parents=True, exist_ok=True)
+    # 技能源目录必须先存在：deepagents 读不到源目录时会把错误写进系统提示的
+    # `<skill_load_warnings>`，用户每次启动都会看到一条无意义的告警。
+    # 这两个目录在 `~/.gaca` 与 `.gaca/` 下，不是工作区，不违反「工作区不预建」。
+    user_skills.mkdir(parents=True, exist_ok=True)
+    project_skills.mkdir(parents=True, exist_ok=True)
 
     return RuntimePaths(
         project_root=project_root,
@@ -72,6 +89,9 @@ def resolve_runtime_paths(
         project_memory=project_memory,
         global_memory=global_memory,
         logs_dir=logs_dir,
+        artifacts_dir=artifacts_dir,
+        user_skills=user_skills,
+        project_skills=project_skills,
     )
 
 

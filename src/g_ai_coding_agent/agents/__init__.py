@@ -4,7 +4,8 @@
 
 - `assembly`：`build_agent()` 产出可运行图，`cli/` 通过这里使用智能体
 - `memory`：两层长期记忆的布局、预算与中间件，`cli/` 只读这里的状态
-- `sandbox`：命令执行的 deepagents 后端（`SandboxExecBackend`）与审批配置
+- `skills`：三个技能来源的接入与只读清单，`/skills` 用
+- `exec_backend`：命令执行的 deepagents 后端（`CommandExecBackend`）与审批配置
 
 另有 `sessions`（LangGraph checkpointer 与会话元数据表）与 `approval`
 （把 HITL 中断解析成中立结构，`cli/` 审批 UI 只依赖它）。
@@ -12,7 +13,7 @@
 
 from __future__ import annotations
 
-# 执行器状态经 `AgentBundle.sandbox` 传给 `cli/`；这里转出类型只为标注，`cli/` 不 import runtime。
+# 执行器状态经 `AgentBundle.exec_status` 传给 `cli/`；这里转出类型只为标注，`cli/` 不 import runtime。
 from g_ai_coding_agent.runtime import ExecutorStatus, ResolvedExecutor
 
 from .approval import (
@@ -32,6 +33,7 @@ from .sessions import (
     new_thread_id,
     open_checkpointer,
 )
+from .skills import SkillEntry, skill_catalog
 
 __all__ = [
     "DEFAULT_SYSTEM_PROMPT",
@@ -45,6 +47,7 @@ __all__ = [
     "ResolvedExecutor",
     "SessionMeta",
     "SessionStore",
+    "SkillEntry",
     "build_agent",
     "decline_elicitations",
     "memory_status",
@@ -53,4 +56,5 @@ __all__ = [
     "pending_approvals",
     "pending_elicitations",
     "resume_command",
+    "skill_catalog",
 ]
