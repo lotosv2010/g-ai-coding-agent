@@ -46,6 +46,7 @@ from .render import (
     chunk_text,
     console,
     format_local_time,
+    print_agents,
     print_banner,
     print_error,
     print_event,
@@ -415,6 +416,23 @@ class _Session:
             project_skills=self.paths.project_skills,
         )
 
+    async def _show_agents(self, argument: str | None) -> None:
+        """`/agents`：本次装配加载的自定义子 Agent 与加载告警。
+
+        列表来自 `AgentBundle`，不再重扫目录：deepagents 在构图时静态编译 subagents，
+        重新扫描只会显示一份「并未生效」的清单。改定义后需 `/model` 重建或重启。
+        """
+        if argument is not None:
+            print_error("用法：/agents")
+            return
+
+        print_agents(
+            self.bundle.subagents,
+            warnings=self.bundle.subagent_warnings,
+            user_agents=self.paths.user_agents,
+            project_agents=self.paths.project_agents,
+        )
+
     async def _show_rag(self, argument: str | None) -> None:
         """`/rag`：不带参数看配置；带问题时用纯客户端试检索，不经 Agent 图。"""
         # 与 MCP 服务端同一策略：每次重读配置，改完 `~/.gaca/config.json` 无需重启会话。
@@ -493,6 +511,9 @@ class _Session:
             return True
         if command.kind == "skills":
             await self._show_skills(command.argument)
+            return True
+        if command.kind == "agents":
+            await self._show_agents(command.argument)
             return True
         if command.kind == "exec":
             self._show_exec()

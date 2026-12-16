@@ -14,6 +14,7 @@ CommandKind = Literal[
     "resume",
     "memory",
     "skills",
+    "agents",
     "exec",
     "mcp",
     "rag",
@@ -47,6 +48,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec("/new", "/new", "新建会话（当前会话保留）"),
     CommandSpec("/memory", "/memory", "查看长期记忆占用与预算"),
     CommandSpec("/skills", "/skills [reload]", "查看已加载的技能；reload 重新读取"),
+    CommandSpec("/agents", "/agents", "查看已加载的自定义子 Agent"),
     CommandSpec("/exec", "/exec", "查看命令执行环境与审批模式"),
     CommandSpec("/mcp", "/mcp", "查看 MCP 服务与工具"),
     CommandSpec("/rag", "/rag [问题]", "查看知识库配置或试检索"),
@@ -64,6 +66,7 @@ def parse_command(line: str) -> Command:
     - `/model` → `model`（无参数时 `argument` 为 None）
     - `/new` → `new`，`/resume` → `resume`，`/memory` → `memory`
     - `/skills` → `skills`（带 `reload` 时 `argument` 为 `reload`）
+    - `/agents` → `agents`（不支持参数，带参时由 REPL 提示用法）
     - `/exec` → `exec`，`/mcp` → `mcp`
     - `/rag` → `rag`（带问题时 `argument` 为问题文本）
     - 其他 `/xxx` → `unknown`，`raw` 保留原输入
@@ -90,6 +93,8 @@ def parse_command(line: str) -> Command:
         return Command("memory", raw=text)
     if normalized == "skills":
         return Command("skills", argument=argument, raw=text)
+    if normalized == "agents":
+        return Command("agents", argument=argument, raw=text)
     if normalized == "exec":
         return Command("exec", raw=text)
     if normalized == "mcp":

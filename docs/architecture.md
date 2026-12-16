@@ -41,7 +41,7 @@
 | `mcps/` | MCP 客户端；`servers/` 的实现只能从这里进来 |
 | `servers/` | 自研 MCP 服务进程；当前只有 `rag.py` |
 | `rag/` | 百炼知识库客户端与检索逻辑 |
-| `agents/` | 智能体装配与运行时行为：`assembly.py`、`memory.py`、`sessions.py`、`approval.py`、`exec_backend.py`、`skills.py` |
+| `agents/` | 智能体装配与运行时行为：`assembly.py`、`memory.py`、`sessions.py`、`approval.py`、`exec_backend.py`、`skills.py`、`subagents.py` |
 | `prompts/` | 系统提示模板（`.md`，随包分发，可被 `~/.gaca/prompts/` 覆盖） |
 | `skills/` | 内置技能（`<name>/SKILL.md`，随包分发，只读） |
 | `cli/` | Typer 入口、REPL、`/` 命令解析与渲染 |
@@ -100,6 +100,22 @@ deepagents 的 `CompositeBackend` 按最长前缀把虚拟路径分派到不同�
 - 列表按 thread 缓存，会话内改技能不生效，`/skills reload` 清掉缓存后下一轮重扫；
 - 源目录不存在会进系统提示的 `<skill_load_warnings>`，所以 `resolve_runtime_paths()` 会预建
   用户 / 项目技能目录（它们是 `~/.gaca` 与 `.gaca/` 下的目录，不是工作区）。
+
+## 子 Agent
+
+`agents/subagents.py` 把三层 `.md` 定义编译成 deepagents 的声明式 `SubAgent`：
+
+- 来源按「包内 `subagents/` → `~/.gaca/agents/` → `<项目根>/.gaca/agents/`」扫描，同名后者
+  覆盖前者；`general-purpose` 是 deepagents 自动注入的名字，禁止占用（同名定义会抑制默认 GP）；
+- 内置两份走通用约定：`explore`（只读定位代码）与 `reviewer`（只读审查改动），都只声明
+  文件工具；项目专属规则放项目层，用同名定义覆盖即可，不要往内置定义里写死某个仓库的分层；
+- `create_deep_agent(subagents=...)` 在**构图时静态编译**，改定义要 `/model` 重建或重启，
+  没有热重载；`/agents` 展示的是装配结果，不是磁盘现状；
+- `tools` 有两条通道：文件工具名（`read_file` / `grep` / `execute` …）替换该子 Agent 的
+  `FilesystemMiddleware`，其余按名映射到当前工具表（`remember`、MCP 工具）。**省略 `tools` 键**
+  才继承父的全部工具，`tools: []` 只清空非内置工具；
+- 子 Agent 继承父的 `permissions` 与 `interrupt_on`（`execute` 仍弹审批），不继承技能与
+  自定义中间件（`GacaMemoryMiddleware` 不参与子 Agent）。
 
 ## 提示词
 

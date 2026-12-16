@@ -21,6 +21,8 @@ LOGS_DIR_NAME = "logs"
 ARTIFACTS_DIR_NAME = "artifacts"
 #: 技能目录名：`~/.gaca/skills/` 与 `<项目根>/.gaca/skills/`，每个技能一个子目录。
 SKILLS_DIR_NAME = "skills"
+#: 子 Agent 定义目录名：`~/.gaca/agents/` 与 `<项目根>/.gaca/agents/`，一个文件一个子 Agent。
+AGENTS_DIR_NAME = "agents"
 
 #: 项目 key 长度上限；超出时截断并追加哈希后缀。
 _MAX_KEY_LEN = 64
@@ -68,6 +70,16 @@ def user_skills_dir() -> Path:
 def project_skills_dir(root: Path) -> Path:
     """项目级技能目录：`<项目根>/.gaca/skills/`，跟随仓库分发。"""
     return root / CONFIG_DIR_NAME / SKILLS_DIR_NAME
+
+
+def user_agents_dir() -> Path:
+    """用户自定义子 Agent 目录：`~/.gaca/agents/<name>.md`，跨项目复用。"""
+    return user_config_dir() / AGENTS_DIR_NAME
+
+
+def project_agents_dir(root: Path) -> Path:
+    """项目级子 Agent 目录：`<项目根>/.gaca/agents/`，跟随仓库分发。"""
+    return root / CONFIG_DIR_NAME / AGENTS_DIR_NAME
 
 
 def projects_root() -> Path:

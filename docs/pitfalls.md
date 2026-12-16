@@ -102,6 +102,30 @@ uv run python scripts/check_rag_mcp.py --project-root .   # RAG MCP 契约检查
 - SKILL.md 的 frontmatter 支持 `metadata.include_tools`：读到该技能后才向模型披露对应工具。
   当前未使用，将来按技能收窄 MCP 工具面时从这里入手。
 
+## 子 Agent
+
+- deepagents 判断是否继承父工具用的是 **`"tools" in spec`**，不是 `spec.get("tools")` 是否为
+  None。想让子 Agent 继承全部工具，必须**完全不写** `tools` 键；写 `tools: null` 或
+  `tools: []` 都会切断继承。本项目的 `tools: []` 是「非内置工具清空」，与「继承」不同。
+- `FilesystemMiddleware` 与 `tools` 是两条独立通道：只声明 `remember` 这类非内置工具时，
+  子 Agent 仍拿到全量文件工具。要收窄文件工具，得在 spec 的 `middleware` 里放一个替换件；
+  框架在 `_apply_custom_middleware` 里按中间件的 `.name` 找到父 `FilesystemMiddleware` 并换掉。
+- 替换件**必须显式传 `backend`**：`FilesystemMiddleware` 不是 `BackendConsumer`，不会从
+  `create_deep_agent(backend=...)` 继承后端。忘了传就是空后端。
+- 替换件**不要传 `permissions`**：父中间件有规则时框架会自己 `_with_permissions` 复制；传一份
+  不同的非空规则会直接抛 `ValueError`。
+- `FilesystemMiddleware(tools=...)` 的列表**必须含 `read_file`**，否则构造抛 `ValueError`。
+  `load_subagent_specs` 会自动补齐，别在别处再拼一份裸列表。
+- 子 Agent **不继承技能**（非 fork 模式只传 `system_prompt` 与工具），也**不继承父的自定义
+  中间件**——`GacaMemoryMiddleware` 只在主 Agent 上。
+- `general-purpose` 是 deepagents 自动注入的保留名：写同名 spec 会**抑制**默认 GP，而不是覆盖。
+  本项目直接拒绝该名字。
+- 子 Agent 定义在构图时编译，会话内改 `.md` 不生效；`/agents` 读的是 `AgentBundle` 的快照。
+  改完重启或 `/model` 重建。
+- `tools: execute` 在 `GAI_EXECUTOR=off` 时不起作用：那时后端没有执行能力，工具被过滤掉，
+  子 Agent 只剩文件工具，不会报错。
+- 与技能同一条 YAML 坑：`description` 含 ASCII 冒号加空格时必须加引号。
+
 ## fastmcp / MCP
 
 - 第三方托管 MCP 需要 `fastmcp.Client(transport, mode="legacy")`，否则会卡在协议协商。

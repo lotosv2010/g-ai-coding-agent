@@ -5,6 +5,7 @@
 - `assembly`：`build_agent()` 产出可运行图，`cli/` 通过这里使用智能体
 - `memory`：两层长期记忆的布局、预算与中间件，`cli/` 只读这里的状态
 - `skills`：三个技能来源的接入与只读清单，`/skills` 用
+- `subagents`：三层子 Agent 定义的加载与只读清单，`/agents` 用
 - `exec_backend`：命令执行的 deepagents 后端（`CommandExecBackend`）与审批配置
 
 另有 `sessions`（LangGraph checkpointer 与会话元数据表）与 `approval`
@@ -34,6 +35,7 @@ from .sessions import (
     open_checkpointer,
 )
 from .skills import SkillEntry, skill_catalog
+from .subagents import SubAgentEntry, load_subagent_specs
 
 __all__ = [
     "DEFAULT_SYSTEM_PROMPT",
@@ -48,8 +50,10 @@ __all__ = [
     "SessionMeta",
     "SessionStore",
     "SkillEntry",
+    "SubAgentEntry",
     "build_agent",
     "decline_elicitations",
+    "load_subagent_specs",
     "memory_status",
     "new_thread_id",
     "open_checkpointer",

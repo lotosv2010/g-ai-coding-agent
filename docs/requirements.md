@@ -45,8 +45,18 @@ provider，另支持自定义模型源。别名表与按角色取模型在 `llm/
 
 - 多轮对话：以 LangGraph 图编排，会话消息与图状态经 checkpointer 持久化，`thread_id` 为会话键；
   工作区文件是宿主机真实文件（虚拟根 `/`），不进入图状态；可跨进程续接、可切换会话。
-- 子 Agent：当前只有 deepagents 自动注入的 `general-purpose` 子 agent 与 `task` 工具，
-  自定义 subagents 尚未接入。
+- 子 Agent：在 deepagents 自动注入的 `general-purpose` 之外，支持两层自定义子 Agent
+  （`task` 工具按名称派发）：
+
+  | 来源 | 目录 |
+  | --- | --- |
+  | 用户 | `~/.gaca/agents/<name>.md` |
+  | 项目 | `<项目根>/.gaca/agents/<name>.md` |
+
+  同名项目覆盖用户。frontmatter 只有 `name` / `description` 与可选 `tools`，Markdown 正文即
+  `system_prompt`。`tools` 写本产品工具名（`read_file`、`grep`、`execute`、`remember` 等）收窄
+  子 Agent 的工具表，不写则继承父 Agent 全部工具。子 Agent 继承父模型的权限与 `execute` 审批，
+  但不继承技能。定义在装配时静态编译，改完需重启或 `/model` 重建；`/agents` 查看加载结果与告警。
 
 ## MCP
 

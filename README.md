@@ -17,7 +17,7 @@ src/g_ai_coding_agent/
 ├── rag/           百炼知识库共享库（检索 + 管理客户端）
 ├── mcps/          MCP 客户端（Agent 侧）
 ├── servers/       MCP 服务端（独立进程，当前有 rag）
-├── agents/        智能体装配、记忆、会话、审批、执行后端、技能
+├── agents/        智能体装配、记忆、会话、审批、执行后端、技能、子 Agent
 ├── prompts/       系统提示模板（.md，可被 ~/.gaca/prompts/ 覆盖）
 ├── skills/        内置技能（<name>/SKILL.md，随包分发）
 └── cli/           命令行入口、REPL、斜杠命令
@@ -29,7 +29,7 @@ src/g_ai_coding_agent/
 - `docs/`：项目要求、架构、路线图、已知坑、开发步骤
 - `scripts/`：`check_rag_mcp.py`（RAG MCP 契约检查）、`dev.ps1`
 - `tests/`：测试
-- `~/.gaca/`：全局系统目录——用户级配置、全局记忆 `memory/`、用户技能 `skills/`、提示词覆盖 `prompts/`、按项目隔离的会话库与状态目录；不在仓库内
+- `~/.gaca/`：全局系统目录——用户级配置、全局记忆 `memory/`、用户技能 `skills/`、用户子 Agent `agents/`、提示词覆盖 `prompts/`、按项目隔离的会话库与状态目录；不在仓库内
 
 ## 开发
 
@@ -62,6 +62,7 @@ Makefile 只是这些命令的快捷入口：`make sync / test / lint / fmt / ve
 | `/resume` | 选择并恢复历史会话 |
 | `/memory` | 查看长期记忆占用 |
 | `/skills` | 查看已加载技能；`/skills reload` 重新读取 |
+| `/agents` | 查看已加载的自定义子 Agent 与加载告警 |
 | `/exec` | 查看执行器与审批模式 |
 | `/mcp` | 查看 MCP 连接状态 |
 | `/help` | 查看全部命令 |
@@ -99,6 +100,33 @@ Makefile 只是这些命令的快捷入口：`make sync / test / lint / fmt / ve
 新建技能就是在对应目录下建 `<name>/SKILL.md`，开头写 YAML frontmatter（`name` / `description`）。
 技能列表按会话缓存，新建或改动后用 `/skills reload` 生效。注意 `description` 若含英文冒号加空格，
 必须用引号包起来，否则 YAML 解析失败、技能被静默跳过。
+
+### 子 Agent
+
+内置的 `general-purpose` 之外，可以定义自己的子 Agent（主 Agent 用 `task` 工具派发）：
+
+| 来源 | 目录 |
+| --- | --- |
+| 用户 | `~/.gaca/agents/<name>.md` |
+| 项目 | `<项目根>/.gaca/agents/<name>.md` |
+
+同名项目覆盖用户。frontmatter 写 `name` / `description`，可选 `tools`；Markdown 正文就是子 Agent
+的提示词：
+
+```markdown
+---
+name: reviewer
+description: 只读审查改动，指出分层、权限与执行边界问题
+tools: read_file, grep, glob
+---
+
+你是代码审查者。只读，不改文件，逐条给出问题与依据。
+```
+
+`tools` 写本产品工具名（`read_file` / `write_file` / `edit_file` / `ls` / `delete` / `glob` /
+`grep` / `execute`，以及 `remember`、MCP 工具）；**不写则继承全部工具**。子 Agent 继承父的权限
+与危险命令审批，但不继承技能。定义在装配时编译，改完需重启或 `/model` 重建；`/agents` 查看当前
+加载结果与告警。
 
 ### 长期记忆
 

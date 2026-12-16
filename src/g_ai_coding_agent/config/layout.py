@@ -14,9 +14,11 @@ from .paths import (
     ARTIFACTS_DIR_NAME,
     LOGS_DIR_NAME,
     global_memory_dir,
+    project_agents_dir,
     project_memory_dir,
     project_skills_dir,
     project_state_dir,
+    user_agents_dir,
     user_skills_dir,
 )
 from .settings import Settings
@@ -40,6 +42,10 @@ class RuntimePaths:
     user_skills: Path
     #: 项目级技能；映射为虚拟路径 `/skills/project/`。
     project_skills: Path
+    #: 用户自定义子 Agent 定义目录：`~/.gaca/agents/`。
+    user_agents: Path
+    #: 项目级子 Agent 定义目录：`<项目根>/.gaca/agents/`。
+    project_agents: Path
 
 
 def resolve_runtime_paths(
@@ -68,6 +74,8 @@ def resolve_runtime_paths(
     artifacts_dir = state_dir / ARTIFACTS_DIR_NAME
     user_skills = user_skills_dir()
     project_skills = project_skills_dir(project_root)
+    user_agents = user_agents_dir()
+    project_agents = project_agents_dir(project_root)
 
     # 工作区不预建：用户没说要建项目时不应凭空多出一个空目录，
     # 首次 write 时由 FilesystemBackend 自动创建。
@@ -80,6 +88,9 @@ def resolve_runtime_paths(
     # 这两个目录在 `~/.gaca` 与 `.gaca/` 下，不是工作区，不违反「工作区不预建」。
     user_skills.mkdir(parents=True, exist_ok=True)
     project_skills.mkdir(parents=True, exist_ok=True)
+    # 子 Agent 目录同理：不存在只是「没有自定义子 Agent」，不该每次启动刷告警。
+    user_agents.mkdir(parents=True, exist_ok=True)
+    project_agents.mkdir(parents=True, exist_ok=True)
 
     return RuntimePaths(
         project_root=project_root,
@@ -92,6 +103,8 @@ def resolve_runtime_paths(
         artifacts_dir=artifacts_dir,
         user_skills=user_skills,
         project_skills=project_skills,
+        user_agents=user_agents,
+        project_agents=project_agents,
     )
 
 

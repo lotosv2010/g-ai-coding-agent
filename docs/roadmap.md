@@ -23,5 +23,5 @@ P8 的每一项都只依赖 `cli/` + `agents/` + `config/`，不再引入新的�
 2. **可配置权限系统**——工具级 allow / deny / ask、路径规则、会话内「总是允许」。
    现有 HITL 只覆盖危险命令，粒度不够。
 3. **项目根 `AGENTS.md` 注入**——让仓库自带的行为约定随项目生效。
-4. **自定义 subagents**——当前只有 deepagents 自动注入的 `general-purpose`。
+4. **自定义 subagents**（已完成）——两层 `.gaca/agents/` 定义、`/agents` 查看。当前只有 deepagents 自动注入的 `general-purpose` 之外的这项补齐。
 5. **todo / diff / token 统计**——体验项，互不依赖。

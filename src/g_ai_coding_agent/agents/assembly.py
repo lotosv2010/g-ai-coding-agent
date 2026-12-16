@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from deepagents import FilesystemPermission, create_deep_agent
+from deepagents import FilesystemPermission, SubAgent, create_deep_agent
 from deepagents.backends import CompositeBackend, FilesystemBackend
 from deepagents.backends.protocol import BackendProtocol, LsResult
 from langchain_core.language_models import BaseChatModel
@@ -43,6 +43,7 @@ from .skills import (
     USER_SKILLS_VIRTUAL_DIR,
     builtin_skills_dir,
 )
+from .subagents import SubAgentEntry, load_subagent_specs
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +108,10 @@ class AgentBundle:
     exec_backend: CommandExecBackend | None = None
     #: 装配用的后端；`/skills` 经它读取三个技能来源（与模型看到的清单同源）。
     backend: BackendProtocol | None = None
+    #: 本次装配加载的自定义子 Agent；`/agents` 直接展示。
+    subagents: tuple[SubAgentEntry, ...] = ()
+    #: 子 Agent 定义文件的加载告警（逐文件跳过，不影响会话启动）。
+    subagent_warnings: tuple[str, ...] = ()
 
 
 def _protect_session_db(paths: RuntimePaths) -> list[FilesystemPermission]:
@@ -265,6 +270,9 @@ def build_agent(
     workdir: str | None = None
     resolved_status: ResolvedExecutor | None = None
     exec_backend: CommandExecBackend | None = None
+    subagent_specs: list[SubAgent] = []
+    subagent_entries: tuple[SubAgentEntry, ...] = ()
+    subagent_warnings: tuple[str, ...] = ()
 
     if backend is None:
         paths = paths or resolve_runtime_paths(settings=settings, workspace_arg=None)
@@ -300,6 +308,11 @@ def build_agent(
                 approval=settings.execute_approval or DEFAULT_APPROVAL,
             )
             workdir = executor.workdir
+        # 子 Agent 在构图时静态编译，改定义要 `/model` 重建才生效。`tools` 字段按名映射到
+        # 当前工具表（记忆工具 + MCP 工具），所以必须在 `_memory_parts` 之后加载。
+        subagent_specs, subagent_entries, subagent_warnings = load_subagent_specs(
+            paths, tools=[*tools, *(mcp_tools or ())], backend=backend
+        )
 
     # 知识库工具经内置 MCP 服务 rag 提供，与后端无关，`/model` 重建时自动带上；未启用时为空表。
     all_tools = [*tools, *(mcp_tools or ())]
@@ -323,6 +336,8 @@ def build_agent(
             # 三个来源按「内置 → 用户 → 项目」排列，同名技能后者覆盖前者。
             # 技能内容按 thread 缓存在 state 的 `skills_metadata`，改完要 `/skills reload`。
             skills=skills_sources,
+            # 两层自定义子 Agent；不传时才只有 deepagents 自动注入的 general-purpose。
+            subagents=subagent_specs or None,
             store=store,
             name="gaca",
             debug=settings.debug,
@@ -337,6 +352,8 @@ def build_agent(
         exec_status=resolved_status,
         exec_backend=exec_backend,
         backend=backend,
+        subagents=subagent_entries,
+        subagent_warnings=subagent_warnings,
     )
 
 

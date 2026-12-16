@@ -24,7 +24,12 @@ from .redact import mask_args, mask_url
 from .terminal import can_encode
 
 if TYPE_CHECKING:
-    from g_ai_coding_agent.agents import ExecutorStatus, MemoryStatus, SkillEntry
+    from g_ai_coding_agent.agents import (
+        ExecutorStatus,
+        MemoryStatus,
+        SkillEntry,
+        SubAgentEntry,
+    )
     from g_ai_coding_agent.mcps import McpToolHandle
     from g_ai_coding_agent.rag import RagClient, RagResult
 
@@ -648,6 +653,58 @@ def print_skills(
     console.print(
         Text(f"来源目录：{user_skills}（用户）、{project_skills}（项目）。改完用 /skills reload 重读。", style="dim")
     )
+
+
+def print_agents(
+    entries: Sequence[SubAgentEntry],
+    *,
+    warnings: Sequence[str] = (),
+    user_agents: Path,
+    project_agents: Path,
+) -> None:
+    """`/agents`：本次装配加载的自定义子 Agent 与加载告警。"""
+    console.print(
+        Text.assemble(
+            (f"{ICON_STEP} ", "bold cyan"),
+            ("子 Agent", "bold"),
+            (
+                f" · {len(entries)} 个" if entries else " · 未加载到",
+                "cyan" if entries else "yellow",
+            ),
+        )
+    )
+    if entries:
+        table = Table(box=None, padding=(0, 2), show_header=True, header_style="dim")
+        table.add_column("子 Agent", style="cyan", no_wrap=True)
+        table.add_column("来源", no_wrap=True)
+        table.add_column("工具", overflow="fold")
+        table.add_column("说明")
+        for entry in entries:
+            table.add_row(entry.name, entry.label, _agent_tools(entry), entry.description)
+        console.print(table)
+    else:
+        console.print(
+            Text(
+                f"新建：在 {user_agents} 下建 <name>.md（frontmatter 含 name / description，正文即提示词）。",
+                style="dim",
+            )
+        )
+    for warning in warnings:
+        console.print(Text(warning, style="yellow"))
+    console.print(
+        Text(
+            f"来源目录：包内 subagents/（内置）、{user_agents}（用户）、{project_agents}（项目）；"
+            "默认另有内置 general-purpose。定义在装配时编译，改完需重启或 /model 重建。",
+            style="dim",
+        )
+    )
+
+
+def _agent_tools(entry: SubAgentEntry) -> str:
+    """工具列：未声明就是继承父的全部工具；声明为空即「非内置工具全清」。"""
+    if entry.tools is None:
+        return "继承全部"
+    return "、".join(entry.tools) if entry.tools else "仅文件工具全量"
 
 
 def print_mcp_servers(
